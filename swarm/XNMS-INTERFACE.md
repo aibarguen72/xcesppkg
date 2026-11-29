@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.4.1, 2026-11-29; 2.4 accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.4.1, 2026-11-29; accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
