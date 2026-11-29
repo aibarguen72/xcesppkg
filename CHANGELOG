@@ -1,7 +1,13 @@
 # Changelog - xcesppkg
 
-## unreleased (next) → 1.1.1-dev3
+## 1.1.1-dev3
 
+- Bundles xcespserver 1.1.1-dev2, xcespcli 1.1.1-dev2, xcespproc 1.1.1-dev1,
+  xcespwdog 1.0.1, xcespweb 1.0.1: xcespcli `--replace-config` (the file
+  becomes the whole running config, XNMS-INTERFACE step 7).
+- Docs: the SSH examples use `--` before a remote command starting with `-`
+  (`ssh user@node -- --merge-config - --check`); dev2's bundled docs still
+  showed the old form.
 - XNMS-INTERFACE 2.4 draft (delivery steps 6 and 7, for xNMS review).
 - xcesp-swarm `reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <s>]
   [--json]` (§3): container path = stop, wipe cfg and the config state in
