@@ -50,6 +50,7 @@ xcesp-swarm monitor preprod            # live view, problems only (--all: every 
 xcesp-swarm health preprod             # exit 0 = all up (cron / Nagios / CI)
 xcesp-swarm scale preprod 40           # grow or shrink
 xcesp-swarm cli preprod 7              # xcespcli on preprod-007
+xcesp-swarm reset preprod 7 [--soft]   # back to the seed, wait until up
 xcesp-swarm exec preprod all -- head -1 /var/xcesp/mainsw/VERSION
 xcesp-swarm down preprod               # stop everything, keep containers + state
 xcesp-swarm destroy preprod [--purge]  # remove containers + networks [+ state]
@@ -131,6 +132,50 @@ management
 ```
 
 When the xNMS key changes, update the seed and reset the twins.
+
+## Reset a device (`reset`)
+
+```
+xcesp-swarm reset twins 7 --json          # container path, ~17-19 s
+xcesp-swarm reset twins 7 --soft --json   # in place, ~1 s
+{"device":"twins-007","result":"up","seconds":1.1,"mode":"soft"}
+```
+
+`reset` brings a device back to its seed (`XNMS-INTERFACE.md` §3). It
+stops the device, wipes `cfg/` and the config-derived state in `lib/`,
+restores the image defaults, seeds it (the swarm's seed, or
+`--seed <name>` from `/etc/xcesp-swarm/seeds/`), starts it and waits until
+CLI and SSH answer and the seed's users and keys are applied
+(`--timeout`, default 180 s). Kept: the container, hostname, mgmt IP, MACs,
+SSH host keys, `instance-machine-id`, `dsk/` and `log/` (the reset is
+logged in `log/xcesp-swarm-reset.log`). Exit status 0 only when the device
+is up.
+
+`--soft` keeps the device running: the seed's `xcespserver.conf` becomes
+the running config (`xcespcli --replace-config -`, then `save`). Only
+`xcespserver.conf`: seed ini files need the container path. When the soft
+path cannot be used (device not up, empty seed config, rejected commit, an
+image before `--replace-config`), `reset` warns and uses the container path
+(`"mode":"hard"`).
+
+## Delegation to xNMS (`xcesp-swarm-delegate`)
+
+`install` also installs `/usr/local/sbin/xcesp-swarm-delegate`, the sudoers
+rule `%xnms ALL=(root) NOPASSWD: /usr/local/sbin/xcesp-swarm-delegate` and
+`/etc/xcesp-swarm/delegate.conf` (kept when it exists; a new one delegates
+nothing). Name the swarms xNMS may use, never the preprod swarm:
+
+```
+groupadd -f xnms && usermod -aG xnms xnms
+sed -i 's/^DELEGATE_SWARMS=.*/DELEGATE_SWARMS="twins"/' /etc/xcesp-swarm/delegate.conf
+sudo -u xnms sudo xcesp-swarm-delegate reset twins 7 --soft --json
+```
+
+Delegated: `status`, `health`, `inventory`, `list` (delegated swarms only),
+`show`, `reset` and `restart <swarm> <dev>`. Never delegated: `exec`,
+`shell`, `log`, `install`, `init`, `up`, `down`, `scale`, `destroy`
+(a shell in a privileged device is root on the host). Every argument is
+checked; a refused call exits 2.
 
 ## State
 

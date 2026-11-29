@@ -38,12 +38,18 @@
 #   show <swarm>                 definition + derived addressing
 #   preflight [<swarm>]          host checks (root, image, sysctls, memory)
 #   restart <swarm> [<dev>]      restart one device or all
+#   reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]
+#                                back to the seed: stop, wipe cfg + config state,
+#                                seed, start, wait until up (XNMS-INTERFACE §3);
+#                                --soft: replace the running config in place
+#                                (xcespcli --replace-config), no restart
 #   cli <swarm> <dev> [args]     xcespcli on a device (<dev> = 7, 007 or lab-007)
 #   shell <swarm> <dev>          shell on a device
 #   log <swarm> <dev> [-f]       device log (entrypoint + xcespwdog)
 #   exec <swarm> <dev>|all -- <cmd...>   run a command on one/all devices
 #   install                      install to /usr/local/sbin + systemd unit
-#                                xcesp-swarm@<swarm>.service (up/down at boot)
+#                                xcesp-swarm@<swarm>.service (up/down at boot),
+#                                xcesp-swarm-delegate + sudoers for group xnms
 #
 # Run as root: devices are privileged containers (namespaces, MPLS, L2TP, raw
 # sockets) and the host reaches the mgmt bridge directly only with rootful
@@ -202,24 +208,35 @@ remove_networks() {
 # First start with a seed dir: the image defaults + the seed files, with
 # @NODE@ @HOST@ @INDEX@ @MGMT_IP@ @MGMT_PREFIX@ @MGMT_GW@ @SWARM@ replaced.
 # (The entrypoint seeds the image defaults only into an EMPTY cfg dir.)
+# The seed directory for device $1: <seed>/<host>/, else <seed>/default/, else "".
+seed_src() {
+    [ -n "$SEED_DIR" ] || return 0
+    if [ -d "$SEED_DIR/$(hname "$1")" ]; then echo "$SEED_DIR/$(hname "$1")"
+    elif [ -d "$SEED_DIR/default" ]; then echo "$SEED_DIR/default"; fi
+}
+# Seed file $2 for device $1 on stdout, placeholders replaced.
+render_seed() {
+    local i="$1"
+    sed -e "s|@NODE@|$(nn "$i")|g" -e "s|@INDEX@|$i|g" -e "s|@HOST@|$(hname "$i")|g" \
+        -e "s|@MGMT_IP@|$(node_ip "$i")|g" -e "s|@MGMT_PREFIX@|$MGMT_PREFIX|g" \
+        -e "s|@MGMT_GW@|$MGMT_GATEWAY|g" -e "s|@SWARM@|$SWARM|g" "$2"
+}
+# Image $1's default copy of dir $2 (cfg | lib) as a tar stream.
+image_defaults() {
+    "$ENGINE" run --rm --network none --entrypoint tar "$1" -C "/usr/share/xcesp-ctr/$2" -cf - .
+}
 seed_cfg() {
-    local i="$1" cfg="$2" src="" f rel
+    local i="$1" cfg="$2" img="${3:-$IMAGE}" src f rel
     [ -z "$(ls -A "$cfg" 2>/dev/null)" ] || return 0
     # Image defaults first (the entrypoint would do it only for an EMPTY cfg,
     # and LICENSE_ENFORCE must be set before the first start).
-    "$ENGINE" run --rm --network none --entrypoint tar "$IMAGE" -C /usr/share/xcesp-ctr/cfg -cf - . \
-        | tar -xf - -C "$cfg"
-    if [ -n "$SEED_DIR" ]; then
-        if [ -d "$SEED_DIR/$(hname "$i")" ]; then src="$SEED_DIR/$(hname "$i")"
-        elif [ -d "$SEED_DIR/default" ]; then src="$SEED_DIR/default"; fi
-    fi
+    image_defaults "$img" cfg | tar -xf - -C "$cfg"
+    src=$(seed_src "$i")
     [ -n "$src" ] || return 0
     (cd "$src" && find . -type f) | while read -r rel; do
         f="$cfg/${rel#./}"
         mkdir -p "$(dirname "$f")"
-        sed -e "s|@NODE@|$(nn "$i")|g" -e "s|@INDEX@|$i|g" -e "s|@HOST@|$(hname "$i")|g" \
-            -e "s|@MGMT_IP@|$(node_ip "$i")|g" -e "s|@MGMT_PREFIX@|$MGMT_PREFIX|g" \
-            -e "s|@MGMT_GW@|$MGMT_GATEWAY|g" -e "s|@SWARM@|$SWARM|g" "$src/$rel" > "$f"
+        render_seed "$i" "$src/$rel" > "$f"
     done
     echo "seeded cfg from $src"
 }
@@ -438,6 +455,132 @@ print_status() {   # $1 = 1: only devices that are not up
     [ "$only_bad" = 1 ] && [ "$rows" = 0 ] && echo "(no problems)"
     echo "swarm $SWARM: $NODES defined, $n_run running, $n_up up (CLI + SSH answering)"
     [ "$n_up" = "$NODES" ]
+}
+
+# -------------------------------------------------------------------- reset
+# Files in a state dir belong to the container's users: under rootless podman
+# only `podman unshare` (the user namespace) may remove or chown them.
+as_ns() { if [ "$ROOT" = 1 ]; then "$@"; else "$ENGINE" unshare "$@"; fi; }
+
+# Is device $1 up (CLI, and SSH when its image runs sshd)?  Image name in $2.
+device_up() {
+    probe_port "$1" "$CLI_PORT" || return 1
+    if image_has_sshd "$2"; then probe_port "$1" 22 || return 1; fi
+}
+
+# Wait until device $1 (image $2) is up, at most $3 s.  With $4 (a time
+# podman logs accepts) also wait for the entrypoint's first-start activation
+# (users + SSH keys applied), so a key login works as soon as we say "up".
+wait_up() {
+    local i="$1" img="$2" deadline=$(( $(date +%s) + $3 )) since="${4:-}" c
+    c=$(cname "$i")
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        if device_up "$i" "$img"; then
+            [ -z "$since" ] && return 0
+            # grep without -q: it reads all, so podman logs gets no SIGPIPE
+            # (pipefail would turn a match into a failure).
+            "$ENGINE" logs --since "$since" "$c" 2>&1 \
+                | grep 'first start: users, SSH keys and AAA applied' >/dev/null && return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
+# Container path (contract §3): stop, wipe cfg + the config-derived state in
+# lib (kept: instance-machine-id = licence identity, ssh/ = host keys), restore
+# the image defaults, seed, set LICENSE_ENFORCE, start.  dsk/ and log/ stay.
+reset_hard() {
+    local i="$1" img="$2" st c
+    c=$(cname "$i"); st="$STATE_DIR/$(hname "$i")"
+    "$ENGINE" stop -t 40 "$c" >/dev/null
+    as_ns find "$st/cfg" -mindepth 1 -delete
+    as_ns find "$st/lib" -mindepth 1 -maxdepth 1 ! -name instance-machine-id ! -name ssh \
+        -exec rm -rf {} +
+    # lib defaults with their owners (xcesp): tar inside the namespace.
+    image_defaults "$img" lib | as_ns tar --numeric-owner -xpf - -C "$st/lib"
+    seed_cfg "$i" "$st/cfg" "$img" >/dev/null
+    set_license_enforce "$st/cfg"
+    echo "$(ts) xcesp-swarm reset: state wiped and seeded$( [ -n "$SEED_DIR" ] && echo " from $SEED_DIR")" \
+        | as_ns tee -a "$st/log/xcesp-swarm-reset.log" >/dev/null
+    # 9>&-: conmon outlives us and must not hold the reset lock.
+    "$ENGINE" start "$c" >/dev/null 9>&-
+}
+
+# In-device path (contract §3, §6.2): the seed's xcespserver.conf (or the
+# image default) becomes the running config with xcespcli --replace-config,
+# then `save`.  Only xcespserver.conf: other seed files (ini) need the
+# container path.  Returns 1 (message on stderr) when it cannot be used.
+reset_soft() {
+    local i="$1" img="$2" c src conf out
+    c=$(cname "$i")
+    device_up "$i" "$img" || { echo "device not up" >&2; return 1; }
+    src=$(seed_src "$i")
+    if [ -n "$src" ] && [ -f "$src/xcespserver.conf" ]; then
+        conf=$(render_seed "$i" "$src/xcespserver.conf")
+    else
+        conf=$(image_defaults "$img" cfg | tar -xOf - ./xcespserver.conf)
+    fi
+    # Empty (the image default is only comments): --replace-config refuses
+    # it, as it would delete everything; the container path does it.
+    grep -qvE '^[[:space:]]*(#|$)' <<< "$conf" || { echo "the seed config is empty" >&2; return 1; }
+    out=$(printf '%s\n' "$conf" | "$ENGINE" exec -i "$c" xcespcli --replace-config - 2>&1) \
+        || { echo "replace-config: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
+    out=$("$ENGINE" exec "$c" xcespcli -c save 2>&1) \
+        || { echo "save: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
+}
+
+cmd_reset() {
+    local dev="${1:-}" soft=0 json=0 tmo=180 seedname=""
+    [ -n "$dev" ] || die "usage: reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]"
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --soft) soft=1; shift ;;
+            --json) json=1; shift ;;
+            --seed) seedname="${2:-}"; shift 2 || die "reset: --seed needs a name" ;;
+            --timeout) tmo="${2:-}"; shift 2 || die "reset: --timeout needs seconds" ;;
+            *) die "reset: unknown option $1" ;;
+        esac
+    done
+    [[ "$tmo" =~ ^[0-9]+$ ]] && [ "$tmo" -ge 10 ] && [ "$tmo" -le 3600 ] || die "reset: --timeout must be 10..3600"
+    if [ -n "$seedname" ]; then
+        [[ "$seedname" =~ ^[a-z0-9][a-z0-9._-]*$ ]] && [[ "$seedname" != *..* ]] || die "reset: bad seed name '$seedname'"
+        SEED_DIR="$ETC/seeds/$seedname"
+        [ -d "$SEED_DIR" ] || die "reset: seed '$seedname' not found ($SEED_DIR)"
+    fi
+    need_engine
+    local i c img
+    i=$(node_arg "$dev"); c=$(cname "$i")
+    [ "$i" -le "$NODES" ] || die "$(hname "$i") is above NODES=$NODES"
+    ctr_exists "$c" || die "$(hname "$i") is not created (xcesp-swarm up $SWARM)"
+    img=$(node_image "$i")
+    # One reset per device at a time.
+    mkdir -p "$STATE_DIR"
+    exec 9>"$STATE_DIR/.reset-$(nn "$i").lock"
+    flock -w "$tmo" 9 || die "$(hname "$i"): another reset is running"
+
+    local t0 mode=hard result=up since secs
+    t0=$(date +%s%N)
+    if [ "$soft" = 1 ]; then
+        if reset_soft "$i" "$img" 2>"$STATE_DIR/.reset-$(nn "$i").err"; then mode=soft
+        else warn "$(hname "$i"): soft reset not possible ($(cat "$STATE_DIR/.reset-$(nn "$i").err")), using the container path"; fi
+        rm -f "$STATE_DIR/.reset-$(nn "$i").err"
+    fi
+    if [ "$mode" = hard ]; then
+        since=$(date +%s)
+        reset_hard "$i" "$img"
+        wait_up "$i" "$img" "$tmo" "$since" || result=timeout
+    else
+        wait_up "$i" "$img" "$tmo" || result=timeout
+    fi
+    secs=$(awk -v a="$t0" -v b="$(date +%s%N)" 'BEGIN { printf "%.1f", (b - a) / 1e9 }')
+    if [ "$json" = 1 ]; then
+        printf '{"device":"%s","result":"%s","seconds":%s,"mode":"%s"}\n' "$(hname "$i")" "$result" "$secs" "$mode"
+    else
+        echo "$(hname "$i"): $result after ${secs} s ($mode reset)"
+    fi
+    [ "$result" = up ]
 }
 
 # ------------------------------------------------------------------ commands
@@ -681,9 +824,45 @@ TimeoutStopSec=900
 WantedBy=multi-user.target
 EOF
     mkdir -p "$ETC" "$SHOME"
+    install -d -m 0755 -o root -g root "$ETC/seeds"
     systemctl daemon-reload
     echo "installed /usr/local/sbin/xcesp-swarm and xcesp-swarm@.service"
     echo "  boot start: systemctl enable --now xcesp-swarm@<swarm>"
+    install_delegate
+}
+
+# Delegation to group xnms (contract §3.1): root wrapper + sudoers rule +
+# delegate.conf (kept when it exists; a new one delegates nothing).
+install_delegate() {
+    local src; src="$(dirname "$SELF")/xcesp-swarm-delegate.sh"
+    if [ ! -f "$src" ]; then
+        warn "$src not found: xcesp-swarm-delegate not installed (run install from the xcesppkg/swarm checkout)"
+        return 0
+    fi
+    install -m 0755 -o root -g root "$src" /usr/local/sbin/xcesp-swarm-delegate
+    local tmp; tmp=$(mktemp)
+    cat > "$tmp" <<'EOF'
+# xcesp-swarm: group xnms may run the delegate only (XNMS-INTERFACE.md §3.1)
+%xnms ALL=(root) NOPASSWD: /usr/local/sbin/xcesp-swarm-delegate
+EOF
+    if visudo -cqf "$tmp"; then
+        install -m 0440 -o root -g root "$tmp" /etc/sudoers.d/xcesp-swarm
+    else
+        warn "sudoers rule did not validate: /etc/sudoers.d/xcesp-swarm not written"
+    fi
+    rm -f "$tmp"
+    if [ ! -f "$ETC/delegate.conf" ]; then
+        cat > "$ETC/delegate.conf" <<'EOF'
+# xcesp-swarm-delegate: swarms that group xnms may reset / restart / read
+# (status, health, inventory, list, show).  Space separated, e.g. "twins".
+# The preprod swarm is managed like field nodes: do not list it.
+DELEGATE_SWARMS=""
+EOF
+        chmod 0644 "$ETC/delegate.conf"
+    fi
+    echo "installed /usr/local/sbin/xcesp-swarm-delegate and /etc/sudoers.d/xcesp-swarm"
+    echo "  delegated swarms: $(sed -n 's/^DELEGATE_SWARMS=//p' "$ETC/delegate.conf") ($ETC/delegate.conf)"
+    getent group xnms >/dev/null || warn "group xnms does not exist yet (groupadd xnms; usermod -aG xnms <xnms user>)"
 }
 
 cmd_exec() {
@@ -728,6 +907,7 @@ case "$cmd" in
     log)       load_conf "${1:-}"; need_engine; n=$(node_arg "${2:-}"); shift 2
                exec "$ENGINE" logs "$@" "$(cname "$n")" ;;
     exec)      load_conf "${1:-}"; shift; cmd_exec "$@" ;;
+    reset)     load_conf "${1:-}"; shift; cmd_reset "$@" ;;
     help|-h|--help) sed -n '2,/^set -euo/p' "$SELF" | sed '$d; s/^# \{0,1\}//' ;;
     *) die "unknown command '$cmd' (xcesp-swarm help)" ;;
 esac

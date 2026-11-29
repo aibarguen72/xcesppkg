@@ -15,7 +15,8 @@
 #   2. Map it to a CliRole 1..4
 #   3. Exec xcespcli with --role and the system control socket
 #   4. With a remote command (ssh user@node <cmd>): run only that command
-#      through `xcespcli -c` or `--merge-config -` (XNMS-INTERFACE §2)
+#      through `xcespcli -c`, `--merge-config -` or `--replace-config -`
+#      (XNMS-INTERFACE §2, §3)
 #
 # Anything weird (no matching group, missing xcespcli binary) → exit 1.
 # We never fall back to a shell, even on error — that would defeat the AAA.
@@ -84,7 +85,7 @@ audit_user="${XCESP_AUDIT_USER:-$(id -un)}"
 # without ForceCommand (sshd-integration off) the login shell is started as
 # `xcesp-login -c '<command>'`.  The text is never given to a shell: it is
 # either the argument of xcespcli -c (one show-mode command, quotes
-# stripped) or one of the fixed --merge-config forms below.  No other
+# stripped) or one of the fixed --merge-config / --replace-config forms below.  No other
 # xcespcli option can be passed from the remote side.
 remote_cmd="${SSH_ORIGINAL_COMMAND:-}"
 if [ -z "$remote_cmd" ] && [ "${1:-}" = "-c" ] && [ -n "${2:-}" ]; then
@@ -100,28 +101,30 @@ base=("$XCESPCLI" --socket "$XCESP_SOCKET" --role "$role" --audit-user "$audit_u
 # Collapse runs of blanks; split into words without globbing.
 read -r -a words <<< "$remote_cmd"
 case "${words[0]:-}" in
-    --merge-config|-M)
-        # --merge-config - [--check | --timer-commit <10-3600>]  (file on stdin)
+    --merge-config|-M|--replace-config)
+        # --merge-config | --replace-config - [--check | --timer-commit <10-3600>]
+        # (file on stdin; --replace-config: role 1, checked by xcespcli)
+        op="${words[0]}"; [ "$op" = -M ] && op=--merge-config
         if [ "${words[1]:-}" != "-" ]; then
-            echo "ERROR: over SSH --merge-config reads stdin: use --merge-config -" >&2
+            echo "ERROR: over SSH $op reads stdin: use $op -" >&2
             exit 2
         fi
         case "${#words[@]}:${words[2]:-}" in
-            2:)              exec "${base[@]}" --merge-config - ;;
-            3:--check)       exec "${base[@]}" --merge-config - --check ;;
+            2:)              exec "${base[@]}" "$op" - ;;
+            3:--check)       exec "${base[@]}" "$op" - --check ;;
             4:--timer-commit)
                 if [[ "${words[3]}" =~ ^[0-9]{1,4}$ ]]; then
-                    exec "${base[@]}" --merge-config - --timer-commit "${words[3]}"
+                    exec "${base[@]}" "$op" - --timer-commit "${words[3]}"
                 fi ;;
         esac
-        echo "ERROR: usage: --merge-config - [--check | --timer-commit <10-3600>]" >&2
+        echo "ERROR: usage: $op - [--check | --timer-commit <10-3600>]" >&2
         exit 2
         ;;
     -c)
         cmd="${remote_cmd#*-c}"
         ;;
     -*)
-        echo "ERROR: unsupported option '${words[0]}' (use -c '<command>' or --merge-config -)" >&2
+        echo "ERROR: unsupported option '${words[0]}' (use -c '<command>', --merge-config - or --replace-config -)" >&2
         exit 2
         ;;
     *)

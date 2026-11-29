@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.3, 2026-11-26; 2.2 accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.4 draft, 2026-11-29; 2.3 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -26,6 +26,15 @@ seed (§3.1).
 **Changes in version 2.3** (xNMS request of 2026-11-26, owner-approved):
 stable key `server/sw/main/release`, the bare platform version, so xNMS
 can refuse nodes below 1.1.1 without parsing human output (§2.2).
+
+**Changes in version 2.4** (draft for xNMS review: delivery steps 6 and 7
+built on `next`): `reset` as built, with measured times, `--timeout`
+default 180 s and an additive `mode` field in the `--json` line (§3).
+`--replace-config` takes the file **exactly** (also nested attributes and
+children it leaves out go), role 1 only; `reset --soft` falls back to the
+container path when it cannot be used (§3). The delegate as built, with
+`delegate.conf` read and not sourced, and `list` showing only delegated
+swarms (§3.1).
 
 ## 0. Baseline
 
@@ -200,25 +209,44 @@ is **not** stable: xNMS uses the one-key form only.
 
 ## 3. Resetting a device (request 2)
 
-*Planned (xcesp-swarm).*
+*Built on `next` 2026-11-29 (delivery step 6), ships in the next pre-release
+after 1.1.1-dev2.*
 
 ```
-xcesp-swarm reset <swarm> <dev> [--seed <dir>] [--timeout <sec>] [--json]
+xcesp-swarm reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]
 ```
 
 1. Stop the device.
-2. Wipe `cfg/` and the config-derived runtime state in `lib/`.
-3. Apply the seed (the default seed, or `--seed`).
-4. Start the device and wait for health `up` (CLI + SSH).
-5. Print the elapsed time. `--json` prints
-   `{"device":…,"result":"up"|"timeout","seconds":N}`. The exit status is
-   0 only when the device is up.
+2. Wipe `cfg/` and the config-derived runtime state in `lib/` (users, keys
+   and AAA state, ifIndex map, leases, ...). Restore the image defaults.
+3. Apply the seed: the swarm's seed, or `--seed <name>` (a seed under
+   `/etc/xcesp-swarm/seeds/`, not a path). Write `LICENSE_ENFORCE`.
+4. Start the device and wait for health `up` (CLI + SSH) **and** for the
+   seed's users and SSH keys to be applied, so a key login works as soon as
+   `reset` returns. `--timeout` (10–3600, default 180) bounds the wait.
+5. Print the elapsed time. `--json` prints one line,
+   `{"device":"twins-007","result":"up"|"timeout","seconds":N.N,"mode":"hard"|"soft"}`.
+   The exit status is 0 only when the device is up. `mode` is additive
+   (2.4): xNMS may ignore it.
 
-The reset **keeps** the identity (hostname, mgmt IP, MACs), the SSH host
-keys, `instance-machine-id` and the licence state.
+The reset **keeps** the container, the identity (hostname, mgmt IP, MACs),
+the SSH host keys (`lib/ssh/`), `instance-machine-id` (the licence identity)
+and `dsk/`, `log/`. Licence codes are configuration: they come from the
+seed like everything else. Resets of one device are serialised (a lock per
+device).
 
-**Timing.** First measurements, 2026-11-25. Rootless podman on a 2-vCPU,
-8 GB dev VM, image `xcesp:1.0.1`, empty config:
+**`--soft`** (delivery step 7): the device keeps running. The seed's
+`xcespserver.conf` becomes the running config with
+`xcespcli --replace-config -`, then `save`. Only `xcespserver.conf` is
+applied; other seed files (ini) need the container path. When the soft path
+cannot be used (device not up, the seed config is empty, the commit is
+rejected, an image without `--replace-config`), `reset` warns on stderr
+and uses the container path; the JSON line then says `"mode":"hard"`.
+
+**Timing.** First measurements, 2026-11-25 and 2026-11-29. Rootless podman
+on a 2-vCPU, 8 GB dev VM, image `xcesp:1.0.1` (2026-11-25) and
+`xcesp:1.1.1-dev2` (2026-11-29), empty config or a twin seed (aaa user with
+key, hostname):
 
 | Operation | Time |
 |---|---|
@@ -227,24 +255,31 @@ keys, `instance-machine-id` and the licence state.
 | `down` of 10 devices | 26 s |
 | `up` of 10 stopped devices → all CLI answer | 31 s |
 | Idle device | ~17 MB (podman stats), ~45 MB summed process RSS, 2–4 % of one core |
+| `reset` (container path), twin seed, until key login works | 17–19 s (5 runs) |
+| `reset --soft`, twin seed | 1.0–1.2 s |
 
-Estimates from those numbers: **`reset`** (container path) **5–10 s** per
-device. **`reset --soft`** (`--replace-config`, no restart) **1–3 s**, the
-time of one commit. So a twin can be reset on every job. Root podman on
-XNMS1 and a realistic config (FRR, charon, xcespproc objects deployed)
-will be measured and replace these numbers.
+The container path is slower than the first estimate (5–10 s): most of it
+is the stack's start and the first-start activation of users and keys,
+which `reset` waits for. **`reset --soft`** is the time of one commit plus
+`save`, so a twin can be reset on every job. Root podman on XNMS1 and a
+realistic config (FRR, charon, xcespproc objects deployed) will be measured
+and replace these numbers.
 
-**Faster, in-device path** (*planned, product feature*):
-`xcespcli --replace-config <file>`. The file becomes the whole running
-config: top-level nodes that are not in the file are deleted, then the file
-is merged, in one commit. Today (*exists*) there is only `--merge-config`,
-where top-level `no <type> <inst>` lines delete nodes. That gives a reset in
-seconds without restarting the container. `reset` will use it with
-`--soft`, and fall back to the container path otherwise.
+**In-device path** (*built 2026-11-29, product feature, ISO too, delivery
+step 7*): `xcespcli --replace-config <file>` (`-` = stdin). The file
+becomes the whole running config in one commit: top-level nodes that are
+not in the file are deleted, and the nodes in the file are taken **exactly**
+as written (attributes and children it leaves out are removed too, it is
+not a merge). The server checks the whole file first; a rejected file
+changes nothing. `--check`, `--timer-commit`, the `OK` / `ERROR:` lines and
+the exit statuses are those of §2, §2.1. Role 1 only (it replaces
+`management aaa`). A top-level `no <type> [inst]` line is refused (nested
+`no <attr>` lines such as `no shutdown` are config); an empty file is
+refused. Over SSH: `ssh xnms@node -- --replace-config - [--check|--timer-commit <s>]`.
 
 ### 3.1 Delegating to user `xnms` (request: reset without root)
 
-*Planned (xcesp-swarm, delivery step 6).* Devices are privileged
+*Built on `next` 2026-11-29 (delivery step 6).* Devices are privileged
 containers, so a free `xcesp-swarm exec`/`shell` is root on the host. It
 is **not** delegated. Instead, `xcesp-swarm install` ships:
 
@@ -252,14 +287,18 @@ is **not** delegated. Instead, `xcesp-swarm install` ships:
   the commands below, checks every argument (swarm and device names, no
   options other than those listed), and runs them only on the swarms listed
   in `/etc/xcesp-swarm/delegate.conf` (`DELEGATE_SWARMS="twins"`). The
-  preprod swarm is managed like field nodes and is not delegated.
+  preprod swarm is managed like field nodes and is not delegated. The file
+  is read, not sourced, and must be root-owned and not group or world
+  writable; `install` writes it with nothing delegated. `xcesp-swarm` runs
+  with an empty environment. A refused call exits 2; `list` shows only the
+  delegated swarms.
 * `/etc/sudoers.d/xcesp-swarm`:
   `%xnms ALL=(root) NOPASSWD: /usr/local/sbin/xcesp-swarm-delegate`
 
 | Delegated | Not delegated |
 |---|---|
 | `status`, `health`, `inventory`, `list`, `show` (read only) | `exec`, `shell`, `install` |
-| `reset <swarm> <dev> [--soft] [--seed <name>] [--json]`, where a seed is a name under `/etc/xcesp-swarm/seeds/`, not a path | `init`, `up`, `down`, `scale`, `destroy` |
+| `reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]`, where a seed is a name under `/etc/xcesp-swarm/seeds/`, not a path | `init`, `up`, `down`, `scale`, `destroy` |
 | `restart <swarm> <dev>` | `log` (may show secrets) |
 
 xNMS reaches every twin over SSH like a managed node, so nothing that runs
@@ -425,10 +464,10 @@ Agreed flow:
    config is then **exactly** the transformed backup.
 4. Apply the job with the change sequence (§2.1).
 
-`--replace-config` is needed for step 3, so it moves forward in §8. Until
-it exists, use a **minimal seed**: only the mgmt interface and the aaa
-user, nothing the backup redefines. After step 1, merging the transformed
-backup then gives the same result.
+`--replace-config` is built for the next pre-release after 1.1.1-dev2
+(delivery step 7, §3). On 1.1.1-dev2 twins, use a **minimal seed**: only
+the mgmt interface and the aaa user, nothing the backup redefines. After
+step 1, merging the transformed backup then gives the same result.
 
 ### 6.3 Licensing on twins
 
@@ -494,8 +533,11 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
    sequence** (§2.1: `--merge-config -`, `--check`, `--timer-commit`, error
    lines) (product, ISO too). *Built 2026-11-27 on `next`, ships in 1.1.1-dev2.*
 6. **`xcesp-swarm reset`**, timed, plus the `xnms` delegate (§3.1).
+   *Built 2026-11-29 on `next` (tested rootless; the delegate under sudo
+   is tested on XNMS1).*
 7. **`--replace-config`** and `reset --soft` (needed to seed twins from
-   backups, §6.2).
+   backups, §6.2). *Built 2026-11-29 on `next` (xcespcli 1.1.1-dev2), ships
+   in the next pre-release. The list of point 4 in §9 is not done yet.*
 8. **Ports file and point-to-point `LINKS`.**
 
 ## 9. Decisions

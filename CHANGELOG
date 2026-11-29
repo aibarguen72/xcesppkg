@@ -1,5 +1,27 @@
 # Changelog - xcesppkg
 
+## unreleased (next) → 1.1.1-dev3
+
+- XNMS-INTERFACE 2.4 draft (delivery steps 6 and 7, for xNMS review).
+- xcesp-swarm `reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <s>]
+  [--json]` (§3): container path = stop, wipe cfg and the config state in
+  lib (kept: container, MACs, SSH host keys, instance-machine-id, dsk, log),
+  restore the image defaults, seed, start, wait until CLI + SSH answer and
+  the seed's users / keys are applied.  `--soft`: the seed's
+  xcespserver.conf replaces the running config in place
+  (`xcespcli --replace-config -` + `save`), falls back to the container
+  path when it cannot be used.  JSON line with `result`, `seconds`, `mode`.
+  One reset per device at a time.  Measured rootless: 17-19 s / ~1 s.
+- xcesp-swarm `install` adds `/usr/local/sbin/xcesp-swarm-delegate`,
+  `/etc/sudoers.d/xcesp-swarm` (`%xnms`, validated with visudo) and
+  `/etc/xcesp-swarm/delegate.conf` (nothing delegated until
+  `DELEGATE_SWARMS` is set) (§3.1).  The delegate accepts only status,
+  health, inventory, list, show, reset and restart on the listed swarms,
+  checks every argument and runs xcesp-swarm with an empty environment.
+- xcesp-login: `ssh user@node -- --replace-config - [--check |
+  --timer-commit <s>]` (stdin only), next to `--merge-config -`.
+- Docs: "Scripting and automation" documents `--replace-config`.
+
 ## 1.1.1-dev2
 
 - Bundles xcespserver 1.1.1-dev2, xcespcli 1.1.1-dev1, xcespproc 1.1.1-dev1,
