@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.4 draft, 2026-11-29; 2.3 accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.4, 2026-11-29, owner-approved; 2.3 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -27,7 +27,7 @@ seed (§3.1).
 stable key `server/sw/main/release`, the bare platform version, so xNMS
 can refuse nodes below 1.1.1 without parsing human output (§2.2).
 
-**Changes in version 2.4** (draft for xNMS review: delivery steps 6 and 7
+**Changes in version 2.4** (owner-approved 2026-11-29, for xNMS review: delivery steps 6 and 7
 built on `next`): `reset` as built, with measured times, `--timeout`
 default 180 s and an additive `mode` field in the `--json` line (§3).
 `--replace-config` takes the file **exactly** (also nested attributes and
