@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.4, 2026-11-29, owner-approved; 2.3 accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.4.1, 2026-11-29; 2.4 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -35,6 +35,15 @@ children it leaves out go), role 1 only; `reset --soft` falls back to the
 container path when it cannot be used (§3). The delegate as built, with
 `delegate.conf` read and not sourced, and `list` showing only delegated
 swarms (§3.1).
+
+**Changes in version 2.4.1** (answers to the xNMS review of 2.4, no
+interface change except Q3): exit statuses of `--replace-config` refusals
+and of `reset` failures, the lock wait, what `--soft` keeps in `lib/` (§3).
+`reset --soft` now ends a timer-commit left pending by an earlier job
+instead of falling back to the container path (§3, xcesp-swarm on `next`
+after 1.1.1-dev3). The exact delegate argv and output, and who can read
+`inventory.json` (§3.1). A server-side guard against removing the
+caller's own access is a version 3 point (§9). Release references updated.
 
 ## 0. Baseline
 
@@ -209,8 +218,8 @@ is **not** stable: xNMS uses the one-key form only.
 
 ## 3. Resetting a device (request 2)
 
-*Built on `next` 2026-11-29 (delivery step 6), ships in the next pre-release
-after 1.1.1-dev2.*
+*Built 2026-11-29 (delivery step 6), released in xcesppkg 1.1.1-dev3
+(xcesp-swarm lives in the xcesppkg repo; image `xcesp:1.1.1-dev3` pending).*
 
 ```
 xcesp-swarm reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]
@@ -229,6 +238,16 @@ xcesp-swarm reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--js
    The exit status is 0 only when the device is up. `mode` is additive
    (2.4): xNMS may ignore it.
 
+**Failures** (2.4.1). Any failure other than a timeout (unknown or bad
+seed name, device not created or above `NODES`, bad option, a failing
+`podman stop` / `start`) prints an `xcesp-swarm: …` line on stderr, **no**
+JSON line, and exits non-zero (1, or podman's status). So: no JSON line,
+or a non-zero exit, or a `result` other than `up` means the reset failed.
+Through the delegate a refused call exits 2 (§3.1). A second reset of the
+same device waits for the first one's lock for at most `--timeout`
+seconds; that wait is **not** part of `seconds` and is bounded on its own,
+so one call takes at most twice `--timeout`.
+
 The reset **keeps** the container, the identity (hostname, mgmt IP, MACs),
 the SSH host keys (`lib/ssh/`), `instance-machine-id` (the licence identity)
 and `dsk/`, `log/`. Licence codes are configuration: they come from the
@@ -242,6 +261,14 @@ applied; other seed files (ini) need the container path. When the soft path
 cannot be used (device not up, the seed config is empty, the commit is
 rejected, an image without `--replace-config`), `reset` warns on stderr
 and uses the container path; the JSON line then says `"mode":"hard"`.
+
+A timer-commit left pending by an earlier job is ended first (`confirm`;
+2.4.1): otherwise the `save` would be refused, and the old timer could fire
+a light restart during the next job. The soft reset replaces that job's
+config anyway. A soft reset keeps the runtime state in `lib/` (leases,
+ifIndex map, users and keys state, rewritten from the new config), so a
+soft twin is not byte-identical to a freshly reset one; its running and
+startup configs are.
 
 **Timing.** First measurements, 2026-11-25 and 2026-11-29. Rootless podman
 on a 2-vCPU, 8 GB dev VM, image `xcesp:1.0.1` (2026-11-25) and
@@ -275,7 +302,12 @@ changes nothing. `--check`, `--timer-commit`, the `OK` / `ERROR:` lines and
 the exit statuses are those of §2, §2.1. Role 1 only (it replaces
 `management aaa`). A top-level `no <type> [inst]` line is refused (nested
 `no <attr>` lines such as `no shutdown` are config); an empty file is
-refused. Over SSH: `ssh xnms@node -- --replace-config - [--check|--timer-commit <s>]`.
+refused. Both refusals exit **1** ("rejected, nothing applied"), like a
+parse error: a top-level `no` line gives `ERROR: <source>:<line>: …`, an
+empty file `ERROR: <source>: empty config refused …` (an unknown shape for
+§2.1: shown as a message). Exit 2 stays "usage or role" (§2): wrong option
+combinations, or a role other than 1. Over SSH:
+`ssh xnms@node -- --replace-config - [--check|--timer-commit <s>]`.
 
 ### 3.1 Delegating to user `xnms` (request: reset without root)
 
@@ -303,6 +335,26 @@ is **not** delegated. Instead, `xcesp-swarm install` ships:
 
 xNMS reaches every twin over SSH like a managed node, so nothing that runs
 inside a device is delegated.
+
+**Invocation** (2.4.1). Always the full path and `sudo -n`, so a missing
+rule fails at once instead of asking for a password:
+
+```
+sudo -n /usr/local/sbin/xcesp-swarm-delegate reset twins twins-007 --soft --json
+sudo -n /usr/local/sbin/xcesp-swarm-delegate inventory twins --format json
+sudo -n /usr/local/sbin/xcesp-swarm-delegate health twins
+```
+
+`<dev>` is `7`, `007` or `twins-007`. stdout and stderr are those of
+xcesp-swarm, unchanged (the JSON line on stdout, warnings on stderr), and
+so is the exit status; only `list` is filtered. Refused: exit 2 and one
+`xcesp-swarm-delegate: …` line on stderr.
+
+**Reading inventories without sudo.** `up` and `scale` write
+`/var/lib/xcesp-swarm/<swarm>/inventory.json` (and `.csv`, `hosts`) mode
+0644 in directories mode 0755, for **every** swarm, preprod included. User
+`xnms` reads them as plain files, as `import-swarm` does; the delegate's
+`list` / `inventory` filter only what they print, not the files.
 
 **Twin seeds hold the xNMS key.** Each seed under `/etc/xcesp-swarm/seeds/`
 (root-owned, written once when XNMS1 is installed) contains the `management
@@ -464,8 +516,8 @@ Agreed flow:
    config is then **exactly** the transformed backup.
 4. Apply the job with the change sequence (§2.1).
 
-`--replace-config` is built for the next pre-release after 1.1.1-dev2
-(delivery step 7, §3). On 1.1.1-dev2 twins, use a **minimal seed**: only
+`--replace-config` is released in xcesppkg 1.1.1-dev3 (delivery step 7,
+§3). On 1.1.1-dev2 twins, use a **minimal seed**: only
 the mgmt interface and the aaa user, nothing the backup redefines. After
 step 1, merging the transformed backup then gives the same result.
 
@@ -536,8 +588,9 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
    *Built 2026-11-29 on `next` (tested rootless; the delegate under sudo
    is tested on XNMS1).*
 7. **`--replace-config`** and `reset --soft` (needed to seed twins from
-   backups, §6.2). *Built 2026-11-29 on `next` (xcespcli 1.1.1-dev2), ships
-   in the next pre-release. The list of point 4 in §9 is not done yet.*
+   backups, §6.2). *Released in xcesppkg 1.1.1-dev3 (xcespcli 1.1.1-dev2);
+   image `xcesp:1.1.1-dev3` pending. The list of point 4 in §9 is not done
+   yet.*
 8. **Ports file and point-to-point `LINKS`.**
 
 ## 9. Decisions
@@ -573,8 +626,13 @@ Still open:
    publish the list in version 3, by schema path, with the reason (address
    or route of the mgmt interface, VRF binding, firewall/ACL, `management
    aaa`, sshd integration, ...). It is built from the schema and rules,
-   not written by hand.
+   not written by hand. `--replace-config` replaces `management aaa`, so
+   a transformed backup without the xNMS user locks xNMS out, and
+   `--check` does not catch it. xNMS always replaces with
+   `--timer-commit` and checks that its user and key are in the file.
+   *Wished for version 3 (optional):* a server-side guard that refuses a
+   config removing the calling user's own access.
 5. **Stability of the `ERROR:` lines.** Adopted in version 2.1 (§2.1).
 
-Points 1–3 ship with delivery step 5 (`-c`). Point 4 comes before step 7
-(`--replace-config`), when the replica transform needs it.
+Points 1–3 ship with delivery step 5 (`-c`). Point 4 comes before xNMS
+builds the replica transform (§6.2).

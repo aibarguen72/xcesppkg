@@ -524,6 +524,12 @@ reset_soft() {
     # Empty (the image default is only comments): --replace-config refuses
     # it, as it would delete everything; the container path does it.
     grep -qvE '^[[:space:]]*(#|$)' <<< "$conf" || { echo "the seed config is empty" >&2; return 1; }
+    # A timer-commit left pending by an earlier job would refuse the `save`
+    # and could later fire a light restart: end it first (`confirm`; exit 4
+    # = none pending).  The reset replaces that job's config anyway.
+    local rc=0
+    out=$("$ENGINE" exec "$c" xcespcli -c confirm 2>&1) || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 4 ] || { echo "confirm: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
     out=$(printf '%s\n' "$conf" | "$ENGINE" exec -i "$c" xcespcli --replace-config - 2>&1) \
         || { echo "replace-config: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
     out=$("$ENGINE" exec "$c" xcespcli -c save 2>&1) \

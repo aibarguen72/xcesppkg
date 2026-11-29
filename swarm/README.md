@@ -156,7 +156,9 @@ the running config (`xcespcli --replace-config -`, then `save`). Only
 `xcespserver.conf`: seed ini files need the container path. When the soft
 path cannot be used (device not up, empty seed config, rejected commit, an
 image before `--replace-config`), `reset` warns and uses the container path
-(`"mode":"hard"`).
+(`"mode":"hard"`). A timer-commit left pending by an earlier job is
+confirmed first, so it cannot refuse the `save` or fire a light restart
+later.
 
 ## Delegation to xNMS (`xcesp-swarm-delegate`)
 

@@ -1,5 +1,15 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- xcesp-swarm `reset --soft` ends a timer-commit left pending by an earlier
+  job (`xcespcli -c confirm`, exit 4 = none) before `--replace-config`:
+  the `save` was refused, so soft fell back to the container path.
+- XNMS-INTERFACE 2.4.1: answers to the xNMS review of 2.4 (exit statuses
+  of `--replace-config` refusals and `reset` failures, lock wait, `--soft`
+  and `lib/`, delegate argv / output, inventory file permissions), v3 wish
+  for a guard against removing the caller's own access.
+
 ## 1.1.1-dev3
 
 - Bundles xcespserver 1.1.1-dev2, xcespcli 1.1.1-dev2, xcespproc 1.1.1-dev1,
