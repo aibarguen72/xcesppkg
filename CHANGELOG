@@ -1,7 +1,13 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.1.1-dev4
 
+- Bundles xcespserver 1.1.1-dev2, xcespcli 1.1.1-dev2, xcespproc 1.1.1-dev1,
+  xcespwdog 1.0.1, xcespweb 1.0.1 (binaries unchanged since 1.1.1-dev3; the
+  container image xcesp:1.1.1-dev3 stays current).  xNMS swarm tooling and
+  contract XNMS-INTERFACE 2.4.1 to 2.6.1, all accepted by xNMS.
+- Docs: the "Scripting and automation" error example shows the real config
+  path (with the `vrf` level).
 - xcesp-swarm: `list` (also through the delegate) no longer reads
   `delegate.conf` as a swarm definition (stderr `SWARM_ID must be 1..55`,
   xNMS on XNMS1); the swarm name `delegate` is reserved.
