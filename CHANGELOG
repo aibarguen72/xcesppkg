@@ -1,5 +1,14 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev5
+
+- Bundles xcespserver 1.1.1-dev3, xcespcli 1.1.1-dev2, xcespproc 1.1.1-dev1,
+  xcespwdog 1.0.1, xcespweb 1.0.1.  xcespserver 1.1.1-dev3: a timer-commit rollback (or a restart
+  with unsaved changes) re-applies the users / SSH keys / AAA of the loaded
+  configuration (`system activate` at start when the state changed); before,
+  the rolled-back change stayed in effect in sshd.
+- XNMS-INTERFACE §2.3 (2.7): how user / key / AAA changes take effect.
+
 ## 1.1.1-dev4
 
 - Bundles xcespserver 1.1.1-dev2, xcespcli 1.1.1-dev2, xcespproc 1.1.1-dev1,

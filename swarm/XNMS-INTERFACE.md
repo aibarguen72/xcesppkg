@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.6.1, 2026-11-30; accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.7, 2026-11-30, owner-approved; 2.6.1 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -66,6 +66,11 @@ planned for "version 3", delivered as 2.6.
 an error path may end with an attribute name (§2.1). §4.2: creating or
 deleting a matching node counts as touching an entry; entries are matched
 as a union, one path can carry several reasons.
+
+**Changes in version 2.7** (owner-approved 2026-11-30, for xNMS review): how changes
+of users, SSH keys and AAA take effect, `system activate`, and the fix of
+the timer-commit rollback that left the unconfirmed keys in sshd (§2.3,
+xcespserver 1.1.1-dev3, xcesppkg 1.1.1-dev5).
 
 ## 0. Baseline
 
@@ -241,6 +246,37 @@ platform's.
 change only with a new version of this contract. More keys can be added.
 The full, multi-line `show status server` output is meant for people and
 is **not** stable: xNMS uses the one-key form only.
+
+### 2.3 Users, SSH keys and AAA: when a change takes effect (2.7)
+
+A commit changes the configuration of `management aaa` (users, public
+keys, `sshd-integration`, TACACS+/RADIUS, audit) at once, but **not** the
+node's SSH access, local accounts and AAA. Those follow the configuration
+only when **`system activate`** runs, or at the next start of XCESP. This
+is by design: an access change is applied when the operator asks for it.
+
+`system activate` is reachable as `ssh xnms@node system activate` (or
+`-- -c "system activate"`), needs a role that may run actions (1–3), and is
+synchronous: it returns after about a second with the change in effect.
+It changes no traffic path (routing, TDM, MODEM). It reloads sshd only when
+its SSH settings change (open sessions stay), and restarts the SNMP agent
+only when the SNMP settings change (a few seconds without SNMP). Without
+changes it changes nothing.
+
+**Change sequence for an `access` change** (§4.2):
+
+1. `--merge-config - --timer-commit <s>` (or `--replace-config`).
+2. `system activate`, inside the timer window.
+3. Check with a **new** SSH session, with the key(s) that stay.
+4. `confirm`, then `save`.
+
+**Rollback and restarts** (*fixed in xcespserver 1.1.1-dev3*). When the
+timer expires, XCESP restarts with the saved configuration and re-applies
+its users, keys and AAA, so the rollback also undoes an activated access
+change. The same holds after any restart with unsaved changes. Before
+1.1.1-dev3 (xcesppkg 1.1.1-dev4 and earlier), a rollback left sshd on the
+**unconfirmed** change: on those versions run `system activate` once the
+node is back.
 
 ## 3. Resetting a device (request 2)
 
