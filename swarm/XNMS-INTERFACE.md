@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.6, 2026-11-30, owner-approved; 2.5.1 accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.6.1, 2026-11-30; 2.6 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -60,6 +60,12 @@ reads a Linux device (§4.1).
 config items that can cut management reachability (§9 point 4), published
 as `swarm/mgmt-impact.json`, generated from the schema (§4.2). Additive;
 planned for "version 3", delivered as 2.6.
+
+**Changes in version 2.6.1** (xNMS review of 2.6, text only): the §2.1
+`<config-path>` example had no `vrf` level; the real paths have one, and
+an error path may end with an attribute name (§2.1). §4.2: creating or
+deleting a matching node counts as touching an entry; entries are matched
+as a union, one path can carry several reasons.
 
 ## 0. Baseline
 
@@ -193,8 +199,12 @@ ERROR: <message>                           licence gate or apply failure
 `<source>` is `-` for stdin. Line numbers refer to the file as sent.
 Today a top-level `no …` line is removed before parsing, which shifts later
 line numbers. This is fixed in the same step. `<config-path>` is the
-node path, node types and instance names joined with `/`, for example
-`router/r1/interface/ge1/address`. Errors of a node's validation hook use
+node path, node types and instance names joined with `/`, every level
+included, and may end with the attribute in error, for example
+`router/r1/vrf/default/interface/ge1/mtu` or
+`router/r1/vrf/default/interface/ge1` (checked on 1.1.1-dev3; 2.6.1: the
+example before had no `vrf` level, which was wrong). Errors of a node's
+validation hook use
 `<type>[<instance>]` instead, for example `router[r1]`. A parse error
 stops before the server is asked. A validation error comes from the
 server's checks of the whole merged config, so it can point at a node that
@@ -514,6 +524,17 @@ when a listed attribute or node disappears.
   `link-state`, `port-binding`, `routing`, `vrf`, `filter`, `ipsec`.
   `reasons` gives the text. A new id may be added; xNMS treats an unknown
   id as "can cut management".
+* **Creating or deleting a node** that matches the path of an entry
+  touches that entry, whether it lists `attrs` or a subtree, and so does
+  creating or deleting any node above it (2.6.1). Deleting the management
+  interface, deleting its VRF, or moving it to another VRF (deleted under
+  one, created under the other) are such changes.
+* **Matching is a union** (2.6.1): one path can match several entries
+  (`router/default/vrf/*/interface/*` is in four, for `address`,
+  `link-state`, `port-binding` and `filter`); `(path, node)` is not unique.
+  A change touches every entry it matches and carries all their reasons.
+  An error path that ends with an attribute name matches the entry of its
+  node when the attribute is in `attrs`.
 * **Not listed**, after checking: DNS, NTP, DHCP server/relay, VRRP, BFD,
   MPLS-LDP, QoS, GRE / L2TP / VXLAN tunnels, monitors, the `server` node
   (licences, processes, CPU layout, feature flags: turning
