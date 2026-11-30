@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.8 draft, 2026-11-30; 2.7.1 accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.8, 2026-11-30, owner-approved; 2.7.1 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -77,8 +77,8 @@ runs `system activate`, so the seed's users and keys are in effect when it
 returns, as with the container path (§3). Before (xcesppkg 1.1.1-dev5 and
 earlier checkouts), sshd stayed on the keys of the previous job.
 
-**Changes in version 2.8** (draft, owner-approved design 2026-11-30; built on
-`next`, under test on XNMS1): sandbox swarms that group `xnms` creates and
+**Changes in version 2.8** (owner-approved 2026-11-30, for xNMS review; built on
+`next`, tested on XNMS1 by xNMS): sandbox swarms that group `xnms` creates and
 destroys through the delegate (§3.2, xNMS phase 3b). Swarm names may
 contain `-` (max 24). `xcesp-swarm init` checks every argument before it
 writes a definition. Instance names refuse shell metacharacters
