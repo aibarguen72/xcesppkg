@@ -656,6 +656,11 @@ reset_soft() {
         || { echo "replace-config: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
     out=$("$ENGINE" exec "$c" xcespcli -c save 2>&1) \
         || { echo "save: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
+    # A commit does not reach sshd / users / AAA (XNMS-INTERFACE §2.3):
+    # apply the seed's users and keys now, so a key login works as soon as
+    # reset returns, also after a job that changed and activated them.
+    out=$("$ENGINE" exec "$c" xcespcli -c "system activate" 2>&1) \
+        || { echo "system activate: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
 }
 
 cmd_reset() {

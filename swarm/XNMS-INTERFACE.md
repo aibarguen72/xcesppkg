@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.7, 2026-11-30; accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.7.1, 2026-11-30; 2.7 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -71,6 +71,11 @@ as a union, one path can carry several reasons.
 of users, SSH keys and AAA take effect, `system activate`, and the fix of
 the timer-commit rollback that left the unconfirmed keys in sshd (§2.3,
 xcespserver 1.1.1-dev3, xcesppkg 1.1.1-dev5).
+
+**Changes in version 2.7.1** (xNMS question, fix): `reset --soft` also
+runs `system activate`, so the seed's users and keys are in effect when it
+returns, as with the container path (§3). Before (xcesppkg 1.1.1-dev5 and
+earlier checkouts), sshd stayed on the keys of the previous job.
 
 ## 0. Baseline
 
@@ -318,7 +323,9 @@ device).
 
 **`--soft`** (delivery step 7): the device keeps running. The seed's
 `xcespserver.conf` becomes the running config with
-`xcespcli --replace-config -`, then `save`. Only `xcespserver.conf` is
+`xcespcli --replace-config -`, then `save`, then `system activate` (2.7.1:
+the seed's users and keys are in effect when `reset` returns, also after a
+job that changed and activated them; §2.3). Only `xcespserver.conf` is
 applied; other seed files (ini) need the container path. When the soft path
 cannot be used (device not up, the seed config is empty, the commit is
 rejected, an image without `--replace-config`), `reset` warns on stderr

@@ -1,5 +1,12 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- xcesp-swarm `reset --soft` runs `system activate` after `--replace-config`
+  + `save`: a commit does not reach sshd / users / AAA, so after a job that
+  changed and activated keys, sshd stayed on that job's keys (xNMS twin
+  runner).  XNMS-INTERFACE 2.7.1 (§3).
+
 ## 1.1.1-dev5
 
 - Bundles xcespserver 1.1.1-dev3, xcespcli 1.1.1-dev2, xcespproc 1.1.1-dev1,

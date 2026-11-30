@@ -188,7 +188,8 @@ logged in `log/xcesp-swarm-reset.log`). Exit status 0 only when the device
 is up.
 
 `--soft` keeps the device running: the seed's `xcespserver.conf` becomes
-the running config (`xcespcli --replace-config -`, then `save`). Only
+the running config (`xcespcli --replace-config -`, `save`, then
+`system activate`, so the seed's users and keys are in effect). Only
 `xcespserver.conf`: seed ini files need the container path. When the soft
 path cannot be used (device not up, empty seed config, rejected commit, an
 image before `--replace-config`), `reset` warns and uses the container path
