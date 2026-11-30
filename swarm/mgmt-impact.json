@@ -1,0 +1,278 @@
+{
+  "schema_version": 1,
+  "host_context": "router/default",
+  "reasons": {
+    "access": "who may log in and how: users, keys, SSH integration, central AAA",
+    "service": "a management service (web, SNMP, NETCONF) that a management system may use",
+    "address": "the address of a host-context interface (also: who owns it, DHCP)",
+    "link-state": "administrative state or physical/link settings of a host-context interface",
+    "port-binding": "which router owns a Linux device: binding the management port in another router moves it out of the host context; bridges and VLANs take ports over",
+    "routing": "routes of the host context (static or learned) that can replace the route back to the management system",
+    "vrf": "a VRF of the host context: its table, or `shutdown` of a non-default VRF (deletes the VRF and the addresses in it); moving the management interface into another VRF changes its routing table",
+    "filter": "packet filters, NAT or port authentication in the host context",
+    "ipsec": "IPsec policies of the host context can capture management traffic"
+  },
+  "entries": [
+    {
+      "path": "management/aaa",
+      "node": "aaa",
+      "attrs": null,
+      "subtree": true,
+      "reason": "access"
+    },
+    {
+      "path": "management/web",
+      "node": "web",
+      "attrs": null,
+      "subtree": true,
+      "reason": "service"
+    },
+    {
+      "path": "management/snmp",
+      "node": "snmp",
+      "attrs": null,
+      "subtree": true,
+      "reason": "service"
+    },
+    {
+      "path": "management/netconf",
+      "node": "netconf",
+      "attrs": null,
+      "subtree": true,
+      "reason": "service"
+    },
+    {
+      "path": "router/default/vrf/*/interface/*/address/*",
+      "node": "address",
+      "attrs": null,
+      "subtree": true,
+      "reason": "address"
+    },
+    {
+      "path": "router/default/vrf/*/interface/*",
+      "node": "interface",
+      "attrs": [
+        "unmanaged-address",
+        "dhcp-client-ipv4",
+        "dhcp-client-ipv6"
+      ],
+      "subtree": false,
+      "reason": "address"
+    },
+    {
+      "path": "router/default/vrf/*/interface/*",
+      "node": "interface",
+      "attrs": [
+        "shutdown",
+        "mtu",
+        "type",
+        "phy-managed"
+      ],
+      "subtree": false,
+      "reason": "link-state"
+    },
+    {
+      "path": "router/default/vrf/*/interface/*/ethernet",
+      "node": "ethernet",
+      "attrs": null,
+      "subtree": true,
+      "reason": "link-state"
+    },
+    {
+      "path": "router/*/vrf/*/interface/*",
+      "node": "interface",
+      "attrs": [
+        "device",
+        "link"
+      ],
+      "subtree": false,
+      "reason": "port-binding"
+    },
+    {
+      "path": "router/*/vrf/*/interface/*/bridge",
+      "node": "bridge",
+      "attrs": null,
+      "subtree": true,
+      "reason": "port-binding"
+    },
+    {
+      "path": "router/*/vrf/*/interface/*/vlan",
+      "node": "vlan",
+      "attrs": null,
+      "subtree": true,
+      "reason": "port-binding"
+    },
+    {
+      "path": "router/default/vrf/*/static-route/*",
+      "node": "static-route",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/dynamic-routing",
+      "node": "dynamic-routing",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/vrf/*/bgp/*",
+      "node": "bgp",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/vrf/*/bgp-vrf/*",
+      "node": "bgp-vrf",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/vrf/*/bgp-view/*",
+      "node": "bgp-view",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/vrf/*/ospf/*",
+      "node": "ospf",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/vrf/*/ospf6/*",
+      "node": "ospf6",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/vrf/*/rip/*",
+      "node": "rip",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/vrf/*/ripng/*",
+      "node": "ripng",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/route-map/*",
+      "node": "route-map",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/prefix-list/*",
+      "node": "prefix-list",
+      "attrs": null,
+      "subtree": true,
+      "reason": "routing"
+    },
+    {
+      "path": "router/default/vrf/*",
+      "node": "vrf",
+      "attrs": [
+        "table",
+        "shutdown",
+        "vni"
+      ],
+      "subtree": false,
+      "reason": "vrf"
+    },
+    {
+      "path": "router/default/access-list/*",
+      "node": "access-list",
+      "attrs": null,
+      "subtree": true,
+      "reason": "filter"
+    },
+    {
+      "path": "router/default/access-list-extended/*",
+      "node": "access-list-extended",
+      "attrs": null,
+      "subtree": true,
+      "reason": "filter"
+    },
+    {
+      "path": "router/default/access-list-l4/*",
+      "node": "access-list-l4",
+      "attrs": null,
+      "subtree": true,
+      "reason": "filter"
+    },
+    {
+      "path": "router/default/mac-acl/*",
+      "node": "mac-acl",
+      "attrs": null,
+      "subtree": true,
+      "reason": "filter"
+    },
+    {
+      "path": "router/default/vrf/*/interface/*",
+      "node": "interface",
+      "attrs": [
+        "ingress-filter",
+        "ingress-filter-default",
+        "egress-filter",
+        "egress-filter-default",
+        "mac-ingress-filter",
+        "mac-ingress-filter-default"
+      ],
+      "subtree": false,
+      "reason": "filter"
+    },
+    {
+      "path": "router/default/vrf/*/nat",
+      "node": "nat",
+      "attrs": null,
+      "subtree": true,
+      "reason": "filter"
+    },
+    {
+      "path": "router/default/vrf/*/dot1x",
+      "node": "dot1x",
+      "attrs": null,
+      "subtree": true,
+      "reason": "filter"
+    },
+    {
+      "path": "router/default/vrf/*/interface/*/dot1x-authenticator",
+      "node": "dot1x-authenticator",
+      "attrs": null,
+      "subtree": true,
+      "reason": "filter"
+    },
+    {
+      "path": "router/default/vrf/*/interface/*/dot1x-supplicant",
+      "node": "dot1x-supplicant",
+      "attrs": null,
+      "subtree": true,
+      "reason": "filter"
+    },
+    {
+      "path": "router/default/ipsec",
+      "node": "ipsec",
+      "attrs": null,
+      "subtree": true,
+      "reason": "ipsec"
+    },
+    {
+      "path": "router/default/vrf/*/interface/*/xfrm",
+      "node": "xfrm",
+      "attrs": null,
+      "subtree": true,
+      "reason": "ipsec"
+    }
+  ]
+}

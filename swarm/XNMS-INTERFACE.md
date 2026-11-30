@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.5.1, 2026-11-30; accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.6, 2026-11-30, owner-approved; 2.5.1 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -55,6 +55,11 @@ links or ports files to existing devices; not delegated (§3.1, §4).
 6-octet MAC layout (§4), the §5 example lists every interface of
 replica-001, and `license-auth mac-device` is the one config item that
 reads a Linux device (§4.1).
+
+**Changes in version 2.6** (owner-approved 2026-11-30, for xNMS review): the list of
+config items that can cut management reachability (§9 point 4), published
+as `swarm/mgmt-impact.json`, generated from the schema (§4.2). Additive;
+planned for "version 3", delivered as 2.6.
 
 ## 0. Baseline
 
@@ -472,6 +477,63 @@ down) in `show status`. For xNMS:
 * Transforms are still needed for the **mgmt** part, not for hardware
   ports. See §6.2.
 
+### 4.2 Config items that can cut management reachability (2.6)
+
+*Built 2026-11-30 on `next`.* `xcesppkg/swarm/mgmt-impact.json` lists the
+config items whose change can cut the access of a management system to a
+node (SSH, CLI port, web, SNMP). It is **generated from the schema** by
+`swarm/xcesp-mgmt-impact.py`, not written by hand. The xcesppkg build
+refuses to package a schema whose list is out of date, so the file at an
+xcesppkg release tag is the list of that release. The generator also fails
+when a schema change adds a node type that nobody has classified yet, or
+when a listed attribute or node disappears.
+
+```json
+{
+  "schema_version": 1,
+  "host_context": "router/default",
+  "reasons": { "access": "who may log in and how: …", … },
+  "entries": [
+    { "path": "management/aaa", "node": "aaa", "attrs": null, "subtree": true, "reason": "access" },
+    { "path": "router/default/vrf/*/interface/*", "node": "interface",
+      "attrs": ["shutdown", "mtu", "type", "phy-managed"], "subtree": false, "reason": "link-state" },
+    …
+  ]
+}
+```
+
+* **`path`** has the config-path form of §2.1, with `*` for any instance
+  name. `router/default` is the host's own routing context, where
+  management traffic arrives; most entries are below it. Entries under
+  `router/*` hold for every router (binding the management port in another
+  router moves it out of the host context).
+* **`subtree: true`**: the node and everything below it. **`attrs`**: only
+  these attributes of the node; its other attributes were checked and
+  cannot cut management.
+* **`reason`** is a stable id: `access`, `service`, `address`,
+  `link-state`, `port-binding`, `routing`, `vrf`, `filter`, `ipsec`.
+  `reasons` gives the text. A new id may be added; xNMS treats an unknown
+  id as "can cut management".
+* **Not listed**, after checking: DNS, NTP, DHCP server/relay, VRRP, BFD,
+  MPLS-LDP, QoS, GRE / L2TP / VXLAN tunnels, monitors, the `server` node
+  (licences, processes, CPU layout, feature flags: turning
+  `dynamic-routing` or `ipsec` off while a router still uses it is
+  rejected), `management system`, the TDM/MODEM `domain`. `router default` `shutdown` / `forwarding` and the default VRF's
+  `shutdown` change only the reported status in the host context and are
+  not listed; `shutdown` of a non-default VRF is (`vrf`).
+* **Use for the replica transform (§6.2):** the items of a backup that
+  match `access`, `address`, `routing`, `vrf` or `port-binding` on the
+  management interface are what the transform replaces with the twin's.
+  **Use for changes:** a change that touches a listed item gets
+  `--timer-commit`. The list says *can* cut, not *will*: whether it does
+  depends on which interface carries management, which a config does not
+  mark (on an ISO node the management address is set outside the config by
+  the first setup, and `unmanaged-address` leaves it alone).
+
+`--replace-config` replaces `management aaa` (`access`), and `--check`
+does not catch a file that drops the caller's own user or key. *Wished for
+version 3 (optional):* a server-side guard against that (§9 point 4).
+
 ## 5. Inventory (request 5)
 
 `<state>/inventory.json` is written on every `up`, `scale` and `recreate` (not on `reset`, which changes nothing it lists).
@@ -678,11 +740,9 @@ Still open:
    `server/detected/arch` = `x86_64` | `arm64`, read with
    `-c "show status server"`. Inventory devices are always `x86_64`. xNMS
    applies the FEC rule of §4.1 to arm64 1.1.x nodes.
-4. **Config nodes that can cut management reachability.** XCESP will
-   publish the list in version 3, by schema path, with the reason (address
-   or route of the mgmt interface, VRF binding, firewall/ACL, `management
-   aaa`, sshd integration, ...). It is built from the schema and rules,
-   not written by hand. `--replace-config` replaces `management aaa`, so
+4. **Config nodes that can cut management reachability.** *Done in 2.6:*
+   `swarm/mgmt-impact.json`, generated from the schema, by config path
+   with a reason id (§4.2). `--replace-config` replaces `management aaa`, so
    a transformed backup without the xNMS user locks xNMS out, and
    `--check` does not catch it. xNMS always replaces with
    `--timer-commit` and checks that its user and key are in the file.

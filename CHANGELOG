@@ -2,6 +2,15 @@
 
 ## unreleased (next)
 
+- xcesp-swarm: `list` (also through the delegate) no longer reads
+  `delegate.conf` as a swarm definition (stderr `SWARM_ID must be 1..55`,
+  xNMS on XNMS1); the swarm name `delegate` is reserved.
+- XNMS-INTERFACE 2.6 (§4.2, §9 point 4): `swarm/mgmt-impact.json`, the
+  config items that can cut management reachability (path, attributes or
+  subtree, reason id), generated from the schema by
+  `swarm/xcesp-mgmt-impact.py`.  The generator fails on an unclassified
+  node type or a listed node / attribute that no longer exists; `make`
+  checks that the committed list matches the schema before packaging.
 - xcesp-swarm (XNMS-INTERFACE step 8, contract 2.5): point-to-point
   `LINKS="001:eth3-002:eth3 ..."` (`init --links`), each link its own
   internal 2-port bridge `xs<id>l<n>` / network `lNNN`; per-device `ports`

@@ -88,9 +88,14 @@ XCESPL2TP_LAUNCH := ../xcesp-l2tpv3d/contrib/scripts/xcesp-l2tpv3d-launch
 
 # ---------------------------------------------------------------------------
 
-.PHONY: all clean check-bins manifest
+.PHONY: all clean check-bins check-mgmt-impact manifest
 
 all: $(TARBALL)
+
+# XNMS-INTERFACE §4.2: swarm/mgmt-impact.json must match the schema being
+# packaged (regenerate: python3 swarm/xcesp-mgmt-impact.py > swarm/mgmt-impact.json)
+check-mgmt-impact:
+	@python3 -I swarm/xcesp-mgmt-impact.py --schema-dir ../xcesptest/schema --check swarm/mgmt-impact.json
 
 # Verify all binaries are built before packaging
 check-bins:
@@ -98,7 +103,7 @@ check-bins:
 		test -f "$$b" || { echo "ERROR: $$b not found — build the component first"; exit 1; }; \
 	done
 
-$(TARBALL): check-bins install.sh services/xcesp.service \
+$(TARBALL): check-bins check-mgmt-impact install.sh services/xcesp.service \
             scripts/xcesp-activate scripts/xcesp-swap.sh scripts/xcesp-pyinstall \
             scripts/xcesp-dhclient-script scripts/chrony-install.sh \
             scripts/xcesp-login scripts/xcesp-ipsec-vip-installer \
