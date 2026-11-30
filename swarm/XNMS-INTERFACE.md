@@ -441,8 +441,8 @@ changes, the seeds are updated and the twins reset.
 
 ### 3.2 Sandbox swarms for xNMS (2.8)
 
-*Built 2026-11-30 on `next`; owner-approved design; test under sudo on
-XNMS1 pending.* Group `xnms` creates and destroys whole swarms named
+*Built 2026-11-30 on `next`; owner-approved design; tested under sudo on
+XNMS1 by xNMS (A1–A6, B1–B9), symlink refusal and refusal cleanup added.* Group `xnms` creates and destroys whole swarms named
 `sbx-<name>` (`[a-z0-9-]{1,20}`, not ending in `-`) through one delegate
 command. Preprod and twins are never touched by it.
 
@@ -471,9 +471,11 @@ already loaded on the host (no pull). The seed files are read **as the
 calling user** (sudo's `SUDO_USER`), never as root, and only these:
 `<dir>/default/{xcespserver.conf,ports}` and
 `<dir>/sbx-<name>-NNN/{xcespserver.conf,ports}`, at most 1 MiB each. Other
-files (ini) are ignored. A symlink or hard link in the seed dir therefore
-gives no more than the caller could read anyway. The files are copied into
-a root-owned staging dir; the swarm runs with `LICENSE_ENFORCE=false`.
+files (ini) are ignored. A seed file that is a symlink, or resolves outside
+`<dir>` (a symlinked device dir), is refused; since the files are read as
+the caller, a hard link gives no more than the caller could read anyway.
+The files are copied into a root-owned staging dir, which a refused
+`create` removes again; the swarm runs with `LICENSE_ENFORCE=false`.
 `create` = define + `up` (exit status of `up`); the device names, MACs,
 LINKS and ports rules of §4 apply.
 

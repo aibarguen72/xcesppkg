@@ -29,8 +29,9 @@
 #   SANDBOX_MAX_TOTAL=30       devices over all sandboxes
 # Seed files are read as the calling user (sudo's SUDO_USER), never as
 # root: only <dir>/default/{xcespserver.conf,ports} and
-# <dir>/sbx-<name>-NNN/{xcespserver.conf,ports}, at most 1 MiB each, copied
-# into a root-owned staging dir.  Sandboxes run with LICENSE_ENFORCE=false.
+# <dir>/sbx-<name>-NNN/{xcespserver.conf,ports}, regular files (no
+# symlinks, nothing resolving outside <dir>), at most 1 MiB each, copied
+# into a root-owned staging dir (removed again when create is refused).  Sandboxes run with LICENSE_ENFORCE=false.
 # exec, shell, log, install, scale and init/up/down/destroy of other swarms
 # are never delegated: devices are privileged containers, so a shell in one
 # is root on the host.
@@ -104,11 +105,15 @@ sb_reader() {
         || refuse "sandbox create must run through sudo as the sandbox owner (SUDO_USER)"
     echo "$u"
 }
-# Copy seed file $2 (path below the seed dir) to $3, read as user $1;
-# missing = skipped; not a regular file or > 1 MiB = refused.
+# Copy seed file $2 (path below the seed dir $4) to $3, read as user $1;
+# missing = skipped; a symlink, a file resolving outside the seed dir, not a
+# regular file or > 1 MiB = refused.
 sb_copy() {
-    local u="$1" src="$2" dst="$3" data
-    runuser -u "$u" -- test -e "$src" 2>/dev/null || return 0
+    local u="$1" src="$2" dst="$3" base="$4" data rp
+    runuser -u "$u" -- test -e "$src" 2>/dev/null || runuser -u "$u" -- test -L "$src" 2>/dev/null || return 0
+    ! runuser -u "$u" -- test -L "$src" || refuse "seed: $src is a symlink (not allowed)"
+    rp=$(runuser -u "$u" -- realpath -e -- "$src" 2>/dev/null) || refuse "seed: cannot resolve $src as $u"
+    [[ "$rp" == "$base"/* ]] || refuse "seed: $src resolves outside the seed dir"
     runuser -u "$u" -- test -f "$src" || refuse "seed: $src is not a regular file"
     data=$(runuser -u "$u" -- head -c 1048577 -- "$src" | base64 -w0) || refuse "seed: cannot read $src as $u"
     [ "$(printf '%s' "$data" | base64 -d | wc -c)" -le 1048576 ] || refuse "seed: $src is larger than 1 MiB"
@@ -169,17 +174,20 @@ sandbox_create() {
         [[ "$used" == *" $i "* ]] || { id=$i; break; }
     done
     [ -n "$id" ] || refuse "sandbox create: no free id in SANDBOX_IDS=$SB_IDS"
-    # Stage the allowed seed files (root-owned copy, read as the caller)
+    # Stage the allowed seed files (root-owned copy, read as the caller).
+    # Any refusal or failure from here on removes the staging dir again.
     local stage="$SB_STAGE/$name" d k
     rm -rf -- "$stage"
     install -d -m 0700 -o root -g root "$SB_STAGE" "$stage"
+    SB_CLEANUP="$stage"
+    trap '[ -n "${SB_CLEANUP:-}" ] && rm -rf -- "$SB_CLEANUP"' EXIT
     for d in default $(for ((k = 1; k <= nodes; k++)); do printf '%s-%03d ' "$name" "$k"; done); do
-        sb_copy "$u" "$real/$d/xcespserver.conf" "$stage/$d/xcespserver.conf"
-        sb_copy "$u" "$real/$d/ports" "$stage/$d/ports"
+        sb_copy "$u" "$real/$d/xcespserver.conf" "$stage/$d/xcespserver.conf" "$real"
+        sb_copy "$u" "$real/$d/ports" "$stage/$d/ports" "$real"
     done
     run_nx init "$name" --id "$id" --nodes "$nodes" --image "$image" --nets "$nets" \
-        --links "$links" --seed-dir "$stage" --license-enforce false \
-        || { rm -rf -- "$stage"; exit 1; }
+        --links "$links" --seed-dir "$stage" --license-enforce false || exit 1
+    SB_CLEANUP=""; trap - EXIT
     run up "$name"
 }
 
