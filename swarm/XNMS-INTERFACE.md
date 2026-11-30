@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.5, 2026-11-30, owner-approved; 2.4.1 accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.5.1, 2026-11-30; 2.5 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -50,6 +50,11 @@ caller's own access is a version 3 point (§9). Release references updated.
 The inventory gains `ends` on link networks (additive, `schema_version`
 stays 1) (§5). New `xcesp-swarm recreate` to apply changed networks,
 links or ports files to existing devices; not delegated (§3.1, §4).
+
+**Changes in version 2.5.1** (xNMS review of 2.5, text only): the exact
+6-octet MAC layout (§4), the §5 example lists every interface of
+replica-001, and `license-auth mac-device` is the one config item that
+reads a Linux device (§4.1).
 
 ## 0. Baseline
 
@@ -415,8 +420,16 @@ SFPs.
   Both ends on one device are allowed if the interfaces differ. An end on a
   device above `NODES` stays unconnected (`up` warns). In a `LINKS` entry an
   interface name has no `-`; the ports file can rename the end to any valid
-  name. MACs: `02:58:<id>:<0x80+j>:<device>` for the device's *j*-th link
-  end, so every MAC in a swarm stays unique.
+  name. MAC of a link end: see the layout below.
+* **MAC layout** (6 octets, hex; 2.5.1), for device number *d* (1–999):
+  `02:58:<id>:<net>:<d-hi>:<d-lo>`, where `<d-hi>:<d-lo>` is *d* as a
+  16-bit number (device 1 = `00:01`, device 300 = `01:2c`) and `<id>` the
+  swarm id. `<net>` is `00` for mgmt (`eth0`), `<k>` (`01`, `02`, …) for
+  the *k*-th `TRAFFIC_NETS` network, and `80 + j` (`81`, `82`, …) for the
+  device's *j*-th link end, counted in `LINKS` order. Example, swarm 2,
+  device 1: mgmt `02:58:02:00:00:01`, net1 `02:58:02:01:00:01`, first link
+  end `02:58:02:81:00:01`. So every MAC in a swarm is unique, and swarms on
+  one host never share one.
 * **Interfaces exist from creation.** Podman attaches networks when it
   creates the container. After a change of `TRAFFIC_NETS`, `LINKS` or a
   ports file, `up` lists the devices whose networks differ, and
@@ -450,6 +463,12 @@ down) in `show status`. For xNMS:
   only on x86_64. Twins are x86_64, so a twin accepts FEC that an arm64
   field node rejects. xNMS must check FEC against the node's architecture
   (in its inventory) itself.
+* **`device <linux-dev>` bindings** need no ports file on a twin: a
+  binding to a Linux device that does not exist is accepted, the object
+  deploys and reports down. The one config item that reads a Linux device
+  is `server … / license-auth mac-device <dev>`: with licence enforcement
+  on, the licence check uses that device's MAC. Twins run with
+  `LICENSE_ENFORCE=false` (§6.3), where it does not matter (2.5.1).
 * Transforms are still needed for the **mgmt** part, not for hardware
   ports. See §6.2.
 
@@ -484,7 +503,8 @@ fields it does not know.
       "ssh_host_keys": { "ed25519": "SHA256:…", "rsa": "SHA256:…" },
       "interfaces": [
         { "name": "eth0",   "network": "mgmt", "mac": "02:58:02:00:00:01" },
-        { "name": "enp3s0", "network": "net1", "mac": "02:58:02:01:00:01" }
+        { "name": "enp3s0", "network": "net1", "mac": "02:58:02:01:00:01" },
+        { "name": "eth3",   "network": "l001", "mac": "02:58:02:81:00:01" }
       ]
     }
   ]

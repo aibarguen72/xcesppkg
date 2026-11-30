@@ -26,7 +26,7 @@ field network.
 | `l001`, `l002`, … (`LINKS`) | the name in `LINKS` | none from podman | the two ends of the link only |
 
 Each device has a fixed hostname (`<swarm>-NNN`), mgmt IP and MAC
-(`02:58:<swarm id>:<net>:<device>`), plus its own state directory. Licences
+(`02:58:<swarm id>:<net>:<device hi>:<device lo>`; `<net>` = `00` mgmt, `01`.. traffic networks, `81`.. link ends), plus its own state directory. Licences
 and the xNMS inventory therefore survive container re-creation.
 
 ## Setup (once, as root)
