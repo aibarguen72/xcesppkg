@@ -138,6 +138,15 @@ load_conf() {
 
 check_name() {
     [[ "$1" =~ ^[a-z][a-z0-9]{0,11}$ ]] || die "bad swarm name '$1' (a-z, 0-9, starts with a letter, max 12)"
+    [ "$1" != delegate ] || die "swarm name 'delegate' is reserved ($ETC/delegate.conf)"
+}
+# Swarm definitions in $ETC: every *.conf except delegate.conf.
+swarm_confs() {
+    local f
+    for f in "$ETC"/*.conf; do
+        [ -e "$f" ] && [ "${f##*/}" != delegate.conf ] && echo "$f"
+    done
+    return 0
 }
 
 nn()      { printf '%03d' "$1"; }
@@ -726,8 +735,8 @@ cmd_init() {
     [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -ge 1 ] && [ "$id" -le 55 ] || die "init: --id 1..55 required (unique per host)"
     local f="$ETC/$name.conf" o
     [ -f "$f" ] && [ "$force" = 0 ] && die "$f exists (--force to overwrite)"
-    for o in "$ETC"/*.conf; do
-        [ -e "$o" ] && [ "$o" != "$f" ] || continue
+    for o in $(swarm_confs); do
+        [ "$o" != "$f" ] || continue
         grep -qE "^SWARM_ID=$id([^0-9]|\$)" "$o" && die "id $id already used by $(basename "$o" .conf)"
     done
     local t
@@ -929,8 +938,9 @@ cmd_list() {
     need_engine
     local f s n run
     printf '%-12s %-4s %-7s %-8s %-18s %s\n' SWARM ID DEVICES RUNNING MGMT-SUBNET IMAGE
-    for f in "$ETC"/*.conf; do
-        [ -e "$f" ] || { echo "(no swarms defined in $ETC)"; return 0; }
+    local confs; confs=$(swarm_confs)
+    [ -n "$confs" ] || { echo "(no swarms defined in $ETC)"; return 0; }
+    for f in $confs; do
         s=$(basename "$f" .conf)
         ( load_conf "$s"
           run=$("$ENGINE" ps --filter "label=xcesp.swarm=$SWARM" --format '{{.Names}}' 2>/dev/null | wc -l)
