@@ -17,6 +17,8 @@
 #       --image <image>          default: newest loaded xcesp:<version> (pinned)
 #       --mgmt-subnet <cidr>     default: 10.<200+id>.0.0/16
 #       --nets "<n1> <n2>.."     traffic networks (default "net1 net2", "" = none)
+#       --links "<a>:<if>-<b>:<if> .."  point-to-point links, each on its own
+#                                2-port bridge, e.g. "001:eth3-002:eth3"
 #       --cpus <n> --memory <m>  per-device limits (podman --cpus / --memory)
 #       --seed <name>            first-start config: $XCESP_SWARM_ETC/seeds/<name>/ (see README)
 #       --seed-dir <dir>         same, from any directory
@@ -38,6 +40,8 @@
 #   show <swarm>                 definition + derived addressing
 #   preflight [<swarm>]          host checks (root, image, sysctls, memory)
 #   restart <swarm> [<dev>]      restart one device or all
+#   recreate <swarm> <dev>|all   re-create the container (state kept): applies
+#                                changed networks, LINKS or ports files
 #   reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]
 #                                back to the seed: stop, wipe cfg + config state,
 #                                seed, start, wait until up (XNMS-INTERFACE §3);
@@ -86,7 +90,7 @@ load_conf() {
     [ -f "$f" ] || die "swarm '$SWARM' not defined ($f; use: xcesp-swarm init $SWARM --id <n>)"
     SWARM_ID=""; NODES=1; IMAGE=""; MGMT_SUBNET=""; MGMT_GATEWAY=""; HOST_OFFSET=10
     TRAFFIC_NETS="net1 net2"; CPUS=""; MEMORY=""; PARALLEL=8; SEED_DIR=""; STATE_DIR=""
-    SEED=""; LICENSE_ENFORCE=false
+    SEED=""; LICENSE_ENFORCE=false; LINKS=""
     # shellcheck disable=SC1090
     . "$f"
     [[ "$SWARM_ID" =~ ^[0-9]+$ ]] && [ "$SWARM_ID" -ge 1 ] && [ "$SWARM_ID" -le 55 ] \
@@ -114,6 +118,22 @@ load_conf() {
     [ "$NODES" -le "$MAX_NODES" ] || die "$MGMT_SUBNET holds at most $MAX_NODES devices (NODES=$NODES)"
     NET_MGMT="xsw-$SWARM-mgmt"
     read -r -a TNETS <<< "$TRAFFIC_NETS"
+    local t
+    for t in "${TNETS[@]}"; do
+        [[ "$t" =~ ^l[0-9]{3}$ ]] && die "$f: traffic network name '$t' is reserved for links"
+    done
+    # LINKS="001:eth3-002:eth3 ..." -> link n: LK_DA[n]:LK_IA[n] - LK_DB[n]:LK_IB[n]
+    LK_DA=(); LK_IA=(); LK_DB=(); LK_IB=(); NLINKS=0
+    local l re='^([0-9]{1,3}):([A-Za-z0-9_.]{1,15})-([0-9]{1,3}):([A-Za-z0-9_.]{1,15})$'
+    for l in $LINKS; do
+        [[ "$l" =~ $re ]] || die "$f: bad LINKS entry '$l' (<dev>:<if>-<dev>:<if>, e.g. 001:eth3-002:eth3)"
+        NLINKS=$((NLINKS + 1))
+        LK_DA[$NLINKS]=$((10#${BASH_REMATCH[1]})); LK_IA[$NLINKS]="${BASH_REMATCH[2]}"
+        LK_DB[$NLINKS]=$((10#${BASH_REMATCH[3]})); LK_IB[$NLINKS]="${BASH_REMATCH[4]}"
+        [ "${LK_DA[$NLINKS]}" -ge 1 ] && [ "${LK_DB[$NLINKS]}" -ge 1 ] || die "$f: LINKS '$l': devices start at 001"
+        [ "${LK_DA[$NLINKS]}:${LK_IA[$NLINKS]}" != "${LK_DB[$NLINKS]}:${LK_IB[$NLINKS]}" ] \
+            || die "$f: LINKS '$l': both ends are the same interface"
+    done
 }
 
 check_name() {
@@ -127,6 +147,69 @@ node_ip() { int2ip $(( NET_INT + HOST_OFFSET + $1 )); }
 # Locally administered, unique per (swarm, network, device): 02:58:<id>:<net>:<dev>
 node_mac() { printf '02:58:%02x:%02x:%02x:%02x' "$SWARM_ID" "$2" $(( $1 >> 8 )) $(( $1 & 255 )); }
 tnet()    { echo "xsw-$SWARM-$1"; }
+lname()   { printf 'l%03d' "$1"; }                 # link n -> l001
+lnet()    { echo "xsw-$SWARM-$(lname "$1")"; }
+
+# Linux interface name: 1-15 of A-Z a-z 0-9 _ . -, no '/', not eth0 (mgmt) / lo.
+valid_ifname() {
+    [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$ ]] && [ "$1" != eth0 ] && [ "$1" != lo ]
+}
+# The ports file of device $1 (contract §4): <seed>/<host>/ports, else
+# <seed>/default/ports, else "".
+ports_file() {
+    [ -n "$SEED_DIR" ] || return 0
+    if [ -f "$SEED_DIR/$(hname "$1")/ports" ]; then echo "$SEED_DIR/$(hname "$1")/ports"
+    elif [ -f "$SEED_DIR/default/ports" ]; then echo "$SEED_DIR/default/ports"; fi
+}
+# Traffic interfaces of device $1, one line each:
+#   <network> <podman-network> <linux-name> <mac>
+# <network> is a TRAFFIC_NETS name or a link name (l001).  Default names:
+# eth1..ethN for the traffic networks (in order), the LINKS name for a link
+# end.  A ports line "<network-or-link-or-default-name> <linux-name>"
+# renames one.  MACs: 02:58:<id>:<k>:<dev> for traffic net k, <k> = 0x80+j
+# for the device's j-th link end.  Dies (in the caller's subshell: use
+# `rows=$(device_ifaces i) || exit 1`) on a bad ports file.
+device_ifaces() {
+    local i="$1" k=1 t j=0 n m hit r a b c d key name rest pf
+    local -a rows=()
+    for t in "${TNETS[@]}"; do
+        rows+=("$t $(tnet "$t") eth$k $(node_mac "$i" "$k")"); k=$((k + 1))
+    done
+    for ((n = 1; n <= NLINKS; n++)); do
+        if [ "${LK_DA[$n]}" = "$i" ]; then
+            j=$((j + 1)); rows+=("$(lname "$n") $(lnet "$n") ${LK_IA[$n]} $(node_mac "$i" $((128 + j)))")
+        fi
+        if [ "${LK_DB[$n]}" = "$i" ]; then
+            j=$((j + 1)); rows+=("$(lname "$n") $(lnet "$n") ${LK_IB[$n]} $(node_mac "$i" $((128 + j)))")
+        fi
+    done
+    [ "$j" -le 127 ] || die "$(hname "$i"): more than 127 link ends"
+    pf=$(ports_file "$i")
+    if [ -n "$pf" ]; then
+        while read -r key name rest || [ -n "${key:-}" ]; do
+            [ -z "${key:-}" ] && continue
+            [[ "$key" == \#* ]] && continue
+            [ -n "${name:-}" ] && [ -z "${rest:-}" ] \
+                || die "$pf: '$key ${name:-} ${rest:-}': one '<network-or-link> <linux-name>' per line"
+            valid_ifname "$name" || die "$pf: bad interface name '$name' (1-15 of A-Z a-z 0-9 _ . -, not eth0 or lo)"
+            hit=0
+            for m in "${!rows[@]}"; do
+                read -r a b c d <<< "${rows[$m]}"
+                if [ "$a" = "$key" ] || [ "$c" = "$key" ]; then hit=$((hit + 1)); r=$m; fi
+            done
+            [ "$hit" = 1 ] || die "$pf: '$key' matches $hit interfaces of $(hname "$i") (a network, link or default interface name)"
+            read -r a b c d <<< "${rows[$r]}"; rows[$r]="$a $b $name $d"
+        done < "$pf"
+    fi
+    [ "${#rows[@]}" -gt 0 ] || return 0
+    for m in "${rows[@]}"; do
+        read -r a b c d <<< "$m"
+        valid_ifname "$c" || die "$(hname "$i"): bad interface name '$c'"
+    done
+    d=$(printf '%s\n' "${rows[@]}" | awk '{print $3}' | sort | uniq -d | tr '\n' ' ')
+    [ -z "$d" ] || die "$(hname "$i"): interface name used twice: $d"
+    printf '%s\n' "${rows[@]}"
+}
 
 # "7", "007", "lab-007", "xsw-lab-007" -> 7
 node_arg() {
@@ -195,6 +278,17 @@ ensure_networks() {
         fi
         k=$((k + 1))
     done
+    local n
+    for ((n = 1; n <= NLINKS; n++)); do
+        if ! "$ENGINE" network exists "$(lnet "$n")" 2>/dev/null; then
+            "$ENGINE" network create --driver bridge --internal --ipam-driver none \
+                --disable-dns --interface-name "xs${SWARM_ID}l$n" \
+                --label "xcesp.swarm=$SWARM" --label xcesp.role=link "$(lnet "$n")" >/dev/null
+            echo "network $(lnet "$n"): link $(hname "${LK_DA[$n]}"):${LK_IA[$n]} - $(hname "${LK_DB[$n]}"):${LK_IB[$n]}, bridge xs${SWARM_ID}l$n"
+        fi
+        { [ "${LK_DA[$n]}" -le "$NODES" ] && [ "${LK_DB[$n]}" -le "$NODES" ]; } \
+            || warn "link $(lname "$n") has an end above NODES=$NODES (that end is not connected)"
+    done
 }
 
 remove_networks() {
@@ -209,9 +303,11 @@ remove_networks() {
 # @NODE@ @HOST@ @INDEX@ @MGMT_IP@ @MGMT_PREFIX@ @MGMT_GW@ @SWARM@ replaced.
 # (The entrypoint seeds the image defaults only into an EMPTY cfg dir.)
 # The seed directory for device $1: <seed>/<host>/, else <seed>/default/, else "".
+# A <host>/ dir holding only a ports file is not a config seed: default/ is.
 seed_src() {
     [ -n "$SEED_DIR" ] || return 0
-    if [ -d "$SEED_DIR/$(hname "$1")" ]; then echo "$SEED_DIR/$(hname "$1")"
+    local d="$SEED_DIR/$(hname "$1")"
+    if [ -d "$d" ] && [ -n "$(cd "$d" && find . -type f ! -path ./ports | head -1)" ]; then echo "$d"
     elif [ -d "$SEED_DIR/default" ]; then echo "$SEED_DIR/default"; fi
 }
 # Seed file $2 for device $1 on stdout, placeholders replaced.
@@ -233,7 +329,7 @@ seed_cfg() {
     image_defaults "$img" cfg | tar -xf - -C "$cfg"
     src=$(seed_src "$i")
     [ -n "$src" ] || return 0
-    (cd "$src" && find . -type f) | while read -r rel; do
+    (cd "$src" && find . -type f ! -path ./ports) | while read -r rel; do
         f="$cfg/${rel#./}"
         mkdir -p "$(dirname "$f")"
         render_seed "$i" "$src/$rel" > "$f"
@@ -243,15 +339,17 @@ seed_cfg() {
 
 # [SERVER] LICENSE_ENFORCE in the device's xcespserver.ini (contract §6.3).
 set_license_enforce() {
-    local ini="$1/xcespserver.ini"
+    local ini="$1/xcespserver.ini" new
     [ -f "$ini" ] || return 0
-    awk -v v="$LICENSE_ENFORCE" '
+    # After the first start the file belongs to the container's xcesp user
+    # (mode 0640): read and write it in the user namespace (rootless).
+    new="$(as_ns awk -v v="$LICENSE_ENFORCE" '
         /^\[/ { if (insec && !done) { print "LICENSE_ENFORCE      = " v; done = 1 }
                 insec = ($0 == "[SERVER]") }
         insec && /^[ \t#]*LICENSE_ENFORCE[ \t]*=/ { if (!done) print "LICENSE_ENFORCE      = " v; done = 1; next }
         { print }
-        END { if (insec && !done) print "LICENSE_ENFORCE      = " v }' "$ini" > "$ini.tmp" \
-        && cat "$ini.tmp" > "$ini" && rm -f "$ini.tmp"
+        END { if (insec && !done) print "LICENSE_ENFORCE      = " v }' "$ini")" || return 1
+    printf '%s\n' "$new" | as_ns tee "$ini" >/dev/null
 }
 
 start_node() {
@@ -269,11 +367,12 @@ start_node() {
         --privileged --restart on-failure --stop-timeout 45
         --label "xcesp.swarm=$SWARM" --label "xcesp.node=$i"
         --network "$NET_MGMT:interface_name=eth0,ip=$(node_ip "$i"),mac=$(node_mac "$i" 0)")
-    local k=1 t
-    for t in "${TNETS[@]}"; do
-        args+=(--network "$(tnet "$t"):interface_name=eth$k,mac=$(node_mac "$i" "$k")")
-        k=$((k + 1))
-    done
+    local rows net pnet ifn mac
+    rows=$(device_ifaces "$i") || return 1
+    while read -r net pnet ifn mac; do
+        [ -n "$net" ] || continue
+        args+=(--network "$pnet:interface_name=$ifn,mac=$mac")
+    done <<< "$rows"
     [ -n "$CPUS" ]   && args+=(--cpus "$CPUS")
     [ -n "$MEMORY" ] && args+=(--memory "$MEMORY")
     args+=(-v "$st/cfg:/var/xcesp/cfg:Z" -v "$st/lib:/var/lib/xcesp:Z"
@@ -335,10 +434,25 @@ inventory() {
             printf '"license_enforce": %s,\n' "$LICENSE_ENFORCE"
             printf '"mgmt": { "subnet": "%s", "gateway": "%s", "bridge": "xs%sm" },\n"networks": [' \
                 "$MGMT_SUBNET" "$MGMT_GATEWAY" "$SWARM_ID"
-            local k=1 t
+            # Interfaces of every device (ports files applied), computed once.
+            local -A IFR=()
+            for ((i = 1; i <= NODES; i++)); do IFR[$i]=$(device_ifaces "$i") || exit 1; done
+            local k=1 t n d es net pnet ifn mac
             for t in "${TNETS[@]}"; do
                 printf '%s\n  { "name": "%s", "kind": "shared", "bridge": "xs%sn%s" }' "$sep" "$t" "$SWARM_ID" "$k"
                 sep=","; k=$((k + 1))
+            done
+            for ((n = 1; n <= NLINKS; n++)); do
+                printf '%s\n  { "name": "%s", "kind": "link", "bridge": "xs%sl%s", "ends": [' "$sep" "$(lname "$n")" "$SWARM_ID" "$n"
+                es=""
+                for d in $(printf '%s\n' "${LK_DA[$n]}" "${LK_DB[$n]}" | sort -nu); do
+                    [ "$d" -le "$NODES" ] || continue
+                    while read -r net pnet ifn mac; do
+                        [ "$net" = "$(lname "$n")" ] || continue
+                        printf '%s { "device": "%s", "interface": "%s" }' "$es" "$(hname "$d")" "$ifn"; es=","
+                    done <<< "${IFR[$d]}"
+                done
+                printf ' ] }'; sep=","
             done
             printf '\n],\n"devices": ['; sep=""
             for ((i = 1; i <= NODES; i++)); do
@@ -354,11 +468,10 @@ inventory() {
                     printf '%s "%s": "%s"' "$hs" "$ht" "$hf"; hs=","
                 done < <(node_hostkeys "$i")
                 printf ' },\n    "interfaces": [\n      { "name": "eth0", "network": "mgmt", "mac": "%s" }' "$(node_mac "$i" 0)"
-                k=1
-                for t in "${TNETS[@]}"; do
-                    printf ',\n      { "name": "eth%s", "network": "%s", "mac": "%s" }' "$k" "$t" "$(node_mac "$i" "$k")"
-                    k=$((k + 1))
-                done
+                while read -r net pnet ifn mac; do
+                    [ -n "$net" ] || continue
+                    printf ',\n      { "name": "%s", "network": "%s", "mac": "%s" }' "$ifn" "$net" "$mac"
+                done <<< "${IFR[$i]}"
                 printf ' ] }'
                 sep=","
             done
@@ -592,7 +705,7 @@ cmd_reset() {
 # ------------------------------------------------------------------ commands
 cmd_init() {
     local name="${1:-}"; check_name "$name"; shift
-    local id="" nodes=1 image="" subnet="" nets="net1 net2" cpus="" mem="" seed="" seedname="" lic=false force=0
+    local id="" nodes=1 image="" subnet="" nets="net1 net2" links="" cpus="" mem="" seed="" seedname="" lic=false force=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --id) id="$2"; shift 2 ;;
@@ -600,6 +713,7 @@ cmd_init() {
             --image) image="$2"; shift 2 ;;
             --mgmt-subnet) subnet="$2"; shift 2 ;;
             --nets) nets="$2"; shift 2 ;;
+            --links) links="$2"; shift 2 ;;
             --cpus) cpus="$2"; shift 2 ;;
             --memory) mem="$2"; shift 2 ;;
             --seed-dir) seed="$(readlink -f "$2")"; shift 2 ;;
@@ -630,6 +744,7 @@ IMAGE=$image          # pinned image; change + destroy/up to upgrade
 MGMT_SUBNET=${subnet:-10.$((200 + id)).0.0/16}     # mgmt network; host = first address
 HOST_OFFSET=10              # device i gets subnet address HOST_OFFSET+i
 TRAFFIC_NETS="$nets"        # internal L2 networks -> eth1, eth2.. (order matters)
+LINKS="$links"               # point-to-point links, e.g. 001:eth3-002:eth3 (own 2-port bridge each; append only)
 CPUS=$cpus                       # per-device --cpus (empty = no limit)
 MEMORY=$mem                     # per-device --memory, e.g. 1g (empty = no limit)
 PARALLEL=8                  # devices created/started at the same time
@@ -648,6 +763,10 @@ cmd_show_short() {
     echo "  mgmt $MGMT_SUBNET (host $MGMT_GATEWAY): $(node_ip 1) .. $(node_ip "$NODES") -> eth0"
     local k=1 t
     for t in "${TNETS[@]}"; do echo "  $t: internal L2 -> eth$k"; k=$((k + 1)); done
+    local n
+    for ((n = 1; n <= NLINKS; n++)); do
+        echo "  $(lname "$n"): link $(hname "${LK_DA[$n]}"):${LK_IA[$n]} - $(hname "${LK_DB[$n]}"):${LK_IB[$n]}"
+    done
     echo "  state $STATE_DIR"
 }
 
@@ -662,6 +781,7 @@ cmd_up() {
     local rc=0
     seq 1 "$NODES" | for_nodes_parallel start_node || rc=1
     write_inventory
+    check_ctr_networks
     local extra
     extra=$(existing_nodes | awk -v n="$NODES" '$1 > n' | tr '\n' ' ')
     [ -n "$extra" ] && warn "devices above NODES=$NODES exist ($extra): xcesp-swarm scale $SWARM $NODES removes them"
@@ -675,6 +795,43 @@ set_nodes() {
         || die "device count must be 1..$(( MAX_NODES < 999 ? MAX_NODES : 999 ))"
     sed -i "s/^NODES=[0-9]*/NODES=$1/" "$ETC/$SWARM.conf"
     NODES="$1"
+}
+
+# Containers created before a change of TRAFFIC_NETS / LINKS keep their old
+# networks (interfaces are fixed at creation): say which ones to re-create.
+check_ctr_networks() {
+    local i want have rows stale=()
+    for i in $(existing_nodes); do
+        [ "$i" -le "$NODES" ] || continue
+        rows=$(device_ifaces "$i") || continue
+        want=$( { echo "$NET_MGMT"; awk 'NF {print $2}' <<< "$rows"; } | sort | tr '\n' ' ')
+        have=$("$ENGINE" container inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$(cname "$i")" 2>/dev/null \
+            | tr ' ' '\n' | grep . | sort | tr '\n' ' ')
+        [ "$want" = "$have" ] || stale+=("$(nn "$i")")
+    done
+    [ "${#stale[@]}" = 0 ] || warn "devices ${stale[*]} have other networks than the definition: xcesp-swarm recreate $SWARM <dev>|all"
+}
+
+# Re-create device $1's container from the definition (state kept): new
+# networks, LINKS, ports-file names.  Interfaces exist only from creation.
+recreate_node() {
+    remove_node "$1"
+    start_node "$1"
+}
+cmd_recreate() {
+    local t="${1:-}"; [ -n "$t" ] || die "usage: recreate <swarm> <dev>|all"
+    need_engine
+    "$ENGINE" image exists "$IMAGE" || die "image $IMAGE not loaded"
+    ensure_networks
+    if [ "$t" = all ]; then
+        seq 1 "$NODES" | for_nodes_parallel recreate_node || { write_inventory; return 1; }
+    else
+        local i; i=$(node_arg "$t")
+        [ "$i" -le "$NODES" ] || die "$(hname "$i") is above NODES=$NODES"
+        recreate_node "$i"
+    fi
+    write_inventory
+    echo "re-created; XCESP takes ~1 min to come up: xcesp-swarm status $SWARM"
 }
 
 cmd_down() {
@@ -914,6 +1071,7 @@ case "$cmd" in
                exec "$ENGINE" logs "$@" "$(cname "$n")" ;;
     exec)      load_conf "${1:-}"; shift; cmd_exec "$@" ;;
     reset)     load_conf "${1:-}"; shift; cmd_reset "$@" ;;
+    recreate)  load_conf "${1:-}"; shift; cmd_recreate "$@" ;;
     help|-h|--help) sed -n '2,/^set -euo/p' "$SELF" | sed '$d; s/^# \{0,1\}//' ;;
     *) die "unknown command '$cmd' (xcesp-swarm help)" ;;
 esac

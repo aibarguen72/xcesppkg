@@ -2,6 +2,18 @@
 
 ## unreleased (next)
 
+- xcesp-swarm (XNMS-INTERFACE step 8, contract 2.5): point-to-point
+  `LINKS="001:eth3-002:eth3 ..."` (`init --links`), each link its own
+  internal 2-port bridge `xs<id>l<n>` / network `lNNN`; per-device `ports`
+  files (`<network-or-link-or-default-name> <linux-name>`) so devices get
+  the field node's interface names at creation; inventory: link networks
+  with `ends`, device interfaces with their final names; `recreate
+  <swarm> <dev>|all` (state kept) and an `up` warning for devices whose
+  networks differ from the definition.
+- xcesp-swarm: re-creating a container on existing state (`scale` down and
+  up, `recreate`) failed under rootless podman: rewriting `LICENSE_ENFORCE`
+  in the device's xcespserver.ini (owned by the container's xcesp user)
+  gave "Permission denied".  It now runs in the user namespace.
 - xcesp-swarm `reset --soft` ends a timer-commit left pending by an earlier
   job (`xcespcli -c confirm`, exit 4 = none) before `--replace-config`:
   the `save` was refused, so soft fell back to the container path.

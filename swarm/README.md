@@ -23,6 +23,7 @@ field network.
 |---|---|---|---|
 | `mgmt` | `eth0` | fixed: device *i* = subnet + 10 + *i*; host = first address | host, other devices, internet (NAT) |
 | `net1`, `net2`, … | `eth1`, `eth2`, … | none from podman. The XCESP configuration sets them | devices of the same swarm only (L2) |
+| `l001`, `l002`, … (`LINKS`) | the name in `LINKS` | none from podman | the two ends of the link only |
 
 Each device has a fixed hostname (`<swarm>-NNN`), mgmt IP and MAC
 (`02:58:<swarm id>:<net>:<device>`), plus its own state directory. Licences
@@ -51,6 +52,7 @@ xcesp-swarm health preprod             # exit 0 = all up (cron / Nagios / CI)
 xcesp-swarm scale preprod 40           # grow or shrink
 xcesp-swarm cli preprod 7              # xcespcli on preprod-007
 xcesp-swarm reset preprod 7 [--soft]   # back to the seed, wait until up
+xcesp-swarm recreate preprod 7|all     # apply changed networks / LINKS / ports (state kept)
 xcesp-swarm exec preprod all -- head -1 /var/xcesp/mainsw/VERSION
 xcesp-swarm down preprod               # stop everything, keep containers + state
 xcesp-swarm destroy preprod [--purge]  # remove containers + networks [+ state]
@@ -69,6 +71,39 @@ Health per device:
 
 `monitor` writes every health change to `<state>/monitor.log`.
 
+## Point-to-point links and port names (`LINKS`, `ports`)
+
+```
+xcesp-swarm init replica --id 2 --nodes 3 --nets "net1" \
+    --links "001:eth3-002:eth3 002:eth4-003:eth3"
+```
+
+Each `LINKS` entry `<dev>:<if>-<dev>:<if>` is a link with its own 2-port
+internal bridge (`xs<id>l<n>`): link *n*, in `LINKS` order, is the network
+`l001`, `l002`, …. Only append to `LINKS`: removing or reordering entries
+renumbers the links.
+
+To give a device the field node's Linux interface names, put a `ports` file
+in its seed directory (`<seed>/<swarm>-NNN/ports`, or `<seed>/default/ports`
+for all devices):
+
+```
+# <network-or-link> <linux-name>
+net1 enp3s0
+l002 p2p9
+```
+
+The key is a traffic network, a link (`l002`) or the default name (`eth3`,
+needed when both ends of one link are on the same device). Names are 1–15
+characters of `A-Z a-z 0-9 _ . -`, not `eth0` or `lo`. The file is not
+copied into the device's configuration, and a device directory holding only
+`ports` still takes its configuration from `default/`.
+
+Interfaces are fixed when a device's container is created. After changing
+`TRAFFIC_NETS`, `LINKS` or a ports file, `up` names the devices whose
+networks differ; `xcesp-swarm recreate <swarm> <dev>|all` re-creates them
+(state kept). After editing only a ports file, re-create that device.
+
 ## Inventory for xNMS
 
 `up` and `scale` write `/var/lib/xcesp-swarm/<swarm>/inventory.csv`,
@@ -77,7 +112,8 @@ Health per device:
 `inventory.json` follows `XNMS-INTERFACE.md` §5 (`schema_version` 1):
 per device the image and XCESP version it runs, mgmt IP and MAC, SSH and
 CLI ports, SSH host key fingerprints (from `<state>/<device>/lib/ssh`, once
-the device has started) and its interfaces.
+the device has started) and its interfaces with their final names; per link
+network its two `ends` (device and interface).
 
 ## SSH and licences
 

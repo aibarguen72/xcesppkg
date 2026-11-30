@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.4.1, 2026-11-29; accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.5, 2026-11-30, owner-approved; 2.4.1 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -44,6 +44,12 @@ instead of falling back to the container path (§3, xcesp-swarm on `next`
 after 1.1.1-dev3). The exact delegate argv and output, and who can read
 `inventory.json` (§3.1). A server-side guard against removing the
 caller's own access is a version 3 point (§9). Release references updated.
+
+**Changes in version 2.5** (owner-approved 2026-11-30, for xNMS review: delivery step
+8 built on `next`): ports files and point-to-point `LINKS` as built (§4).
+The inventory gains `ends` on link networks (additive, `schema_version`
+stays 1) (§5). New `xcesp-swarm recreate` to apply changed networks,
+links or ports files to existing devices; not delegated (§3.1, §4).
 
 ## 0. Baseline
 
@@ -331,7 +337,7 @@ is **not** delegated. Instead, `xcesp-swarm install` ships:
 |---|---|
 | `status`, `health`, `inventory`, `list`, `show` (read only) | `exec`, `shell`, `install` |
 | `reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]`, where a seed is a name under `/etc/xcesp-swarm/seeds/`, not a path | `init`, `up`, `down`, `scale`, `destroy` |
-| `restart <swarm> <dev>` | `log` (may show secrets) |
+| `restart <swarm> <dev>` | `log` (may show secrets), `recreate` |
 
 xNMS reaches every twin over SSH like a managed node, so nothing that runs
 inside a device is delegated.
@@ -384,21 +390,43 @@ SFPs.
   The swarm makes the Linux names match the field node, so the field config
   is replayed unchanged.
 
-  *Planned (xcesp-swarm):* an optional per-device file
-  `<seed>/<device>/ports` with one line per traffic interface,
-  `<network-or-link> <linux-name>`, for example `net1 enp3s0`. Podman
-  creates the interface with that name; nothing is renamed after XCESP has
-  started. Without the file the names stay `eth1..ethN`.
+  *Built 2026-11-30 on `next` (delivery step 8):* an optional per-device
+  file `<seed>/<device>/ports` (else `<seed>/default/ports`), one line per
+  interface to rename, `<network-or-link> <linux-name>`, for example
+  `net1 enp3s0` or `l002 p2p9`. The key may also be the default name
+  (`eth3`), which is needed when both ends of one link are on the same
+  device. `#` lines are comments. Podman creates each interface with its
+  final name; nothing is renamed after XCESP has started. Without the file
+  the names are `eth1..ethN` for the traffic networks (in order) and the
+  `LINKS` name for each link end. A name is 1–15 of `A-Z a-z 0-9 _ . -`
+  (no `/`), not `eth0` (mgmt) or `lo`, and unique on the device; a bad
+  file stops `up` for that device with an `xcesp-swarm:` error. The ports
+  file is not copied into the device's `cfg/`, and a `<seed>/<device>/`
+  holding only `ports` still takes its config from `<seed>/default/`.
 
-**Topology** (*planned*):
+**Topology** (*built 2026-11-30, delivery step 8*):
 
-* **Shared L2 networks.** `TRAFFIC_NETS` may list any number of them. This
-  exists in the draft script.
+* **Shared L2 networks.** `TRAFFIC_NETS` may list any number of them
+  (bridges `xs<id>n<k>`). The names `l000`–`l999` are reserved for links.
 * **Point-to-point links.** `LINKS="001:eth3-002:eth3 …"` in the swarm
-  definition gives each link its own 2-port internal bridge. A
-  `<seed>/<device>/ports` entry can rename the link end.
+  definition (`init --links`) gives each link its own 2-port internal
+  bridge `xs<id>l<n>`; link *n* (in `LINKS` order) is the network `lNNN`.
+  **Append only:** removing or reordering entries renumbers the links.
+  Both ends on one device are allowed if the interfaces differ. An end on a
+  device above `NODES` stays unconnected (`up` warns). In a `LINKS` entry an
+  interface name has no `-`; the ports file can rename the end to any valid
+  name. MACs: `02:58:<id>:<0x80+j>:<device>` for the device's *j*-th link
+  end, so every MAC in a swarm stays unique.
+* **Interfaces exist from creation.** Podman attaches networks when it
+  creates the container. After a change of `TRAFFIC_NETS`, `LINKS` or a
+  ports file, `up` lists the devices whose networks differ, and
+  `xcesp-swarm recreate <swarm> <dev>|all` re-creates them from the
+  definition. The state (`cfg/`, `lib/`, host keys, machine-id) is kept,
+  as with `scale`. A renamed interface alone is not detected: re-create the
+  device after editing its ports file.
 * **Limits.** At most 999 devices per swarm, and at most 1024 ports per
-  Linux bridge.
+  Linux bridge (shared networks: one port per device). At most 127 link
+  ends per device.
 
 ### 4.1 Field configs with E1/T1, serial or SFP ports (replay unchanged)
 
@@ -427,7 +455,7 @@ down) in `show status`. For xNMS:
 
 ## 5. Inventory (request 5)
 
-`<state>/inventory.json` is written on every `up`, `scale` and `reset`.
+`<state>/inventory.json` is written on every `up`, `scale` and `recreate` (not on `reset`, which changes nothing it lists).
 `xcesp-swarm inventory <swarm> --format json` prints the same data.
 
 **Stability rule.** Adding fields keeps `schema_version`. Renaming or
@@ -443,7 +471,9 @@ fields it does not know.
   "mgmt": { "subnet": "10.202.0.0/16", "gateway": "10.202.0.1" },
   "networks": [
     { "name": "net1", "kind": "shared", "bridge": "xs2n1" },
-    { "name": "l001", "kind": "link",   "bridge": "xs2l1" }
+    { "name": "l001", "kind": "link",   "bridge": "xs2l1",
+      "ends": [ { "device": "replica-001", "interface": "eth3" },
+                { "device": "replica-002", "interface": "p2p9" } ] }
   ],
   "devices": [
     {
@@ -468,6 +498,10 @@ fields it does not know.
   it actually runs. They can differ from the swarm's pinned image during an
   upgrade rehearsal. The swarm-level fields give the default for new
   devices.
+* **`ends`** (link networks, 2.5): the device and its interface name (after
+  the ports file) of each connected end; an end on a device above `NODES`
+  is left out. **`interfaces`** of a device carry the final names and
+  `network` = a `TRAFFIC_NETS` name, a link name (`l001`) or `mgmt`.
 * **Runtime state** (health) is not in the inventory. `xcesp-swarm status`
   and `xcesp-swarm health` report it.
 
@@ -591,7 +625,9 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
    backups, §6.2). *Released in xcesppkg 1.1.1-dev3 (xcespcli 1.1.1-dev2);
    image `xcesp:1.1.1-dev3` pending. The list of point 4 in §9 is not done
    yet.*
-8. **Ports file and point-to-point `LINKS`.**
+8. **Ports file and point-to-point `LINKS`.** *Built 2026-11-30 on `next`
+   (tested rootless), plus `recreate`; ships in the next xcesppkg
+   pre-release (xcesp-swarm runs from the checkout, no new image needed).*
 
 ## 9. Decisions
 
