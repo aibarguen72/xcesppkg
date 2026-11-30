@@ -272,6 +272,7 @@ ensure_networks() {
         [ "$sub" = "$(int2ip "$NET_INT")/$MGMT_PREFIX" ] \
             || warn "$NET_MGMT has subnet $sub, definition says $MGMT_SUBNET (destroy + up to change it)"
     else
+        remove_stale_bridges   # left by an earlier destroy: they would block the subnet
         "$ENGINE" network create --driver bridge \
             --subnet "$MGMT_SUBNET" --gateway "$MGMT_GATEWAY" \
             --interface-name "xs${SWARM_ID}m" \
@@ -306,6 +307,27 @@ remove_networks() {
     for n in $("$ENGINE" network ls --filter "label=xcesp.swarm=$SWARM" --format '{{.Name}}' 2>/dev/null); do
         "$ENGINE" network rm "$n" >/dev/null && echo "network $n removed"
     done
+    remove_stale_bridges
+}
+
+# Run "$@" where the swarm's bridges live: the host (root), or podman's
+# rootless network namespace.
+in_bridge_ns() {
+    if [ "$ROOT" = 1 ]; then "$@"; else "$ENGINE" unshare --rootless-netns "$@"; fi
+}
+# Podman (root, netavark) can leave the bridges of removed networks on the
+# host, and the next swarm with this id then fails ("subnet … already
+# used").  Delete this swarm id's bridges (xs<id>m, xs<id>n<k>, xs<id>l<k>)
+# when no network uses them any more and nothing is attached to them.
+remove_stale_bridges() {
+    local br
+    for br in $(in_bridge_ns ip -o link show type bridge 2>/dev/null \
+                | awk -F': ' '{print $2}' | sed 's/@.*//' \
+                | grep -E "^xs${SWARM_ID}(m|n[0-9]+|l[0-9]+)\$"); do
+        [ -z "$(in_bridge_ns ip -o link show master "$br" 2>/dev/null)" ] || continue
+        in_bridge_ns ip link del "$br" 2>/dev/null && echo "bridge $br removed (left behind by podman)"
+    done
+    return 0
 }
 
 # ------------------------------------------------------------------- devices

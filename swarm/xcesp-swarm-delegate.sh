@@ -188,7 +188,16 @@ sandbox_create() {
     run_nx init "$name" --id "$id" --nodes "$nodes" --image "$image" --nets "$nets" \
         --links "$links" --seed-dir "$stage" --license-enforce false || exit 1
     SB_CLEANUP=""; trap - EXIT
-    run up "$name"
+    # create = define + up, all or nothing: a failed up removes the whole
+    # sandbox again (containers, networks, definition, staged seed).
+    local rc=0
+    run_nx up "$name" || rc=$?
+    if [ "$rc" != 0 ]; then
+        echo "xcesp-swarm-delegate: sandbox create: up failed (exit $rc), removing $name" >&2
+        run_nx destroy "$name" --purge --yes >/dev/null 2>&1 || true
+        rm -f -- "$ETC/$name.conf"; rm -rf -- "${SB_STAGE:?}/$name"
+        exit "$rc"
+    fi
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift

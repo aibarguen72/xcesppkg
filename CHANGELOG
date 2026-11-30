@@ -1,5 +1,15 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- xcesp-swarm `destroy` (and `sandbox destroy`) removes the swarm id's
+  bridges that root podman leaves on the host (xs<id>m / n<k> / l<k>, only
+  when nothing is attached); `up` clears such leftovers before creating the
+  mgmt network.  A leftover bridge made the next swarm with the same id
+  fail ("subnet … already used", xNMS on XNMS1).
+- xcesp-swarm-delegate `sandbox create` is all or nothing: a failed `up`
+  removes the sandbox again (containers, networks, definition, staging).
+
 ## 1.1.1-dev7
 
 - Bundles xcespserver 1.1.1-dev4, xcespcli 1.1.1-dev3 (both relinked with
