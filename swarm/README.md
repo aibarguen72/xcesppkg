@@ -216,6 +216,24 @@ Delegated: `status`, `health`, `inventory`, `list` (delegated swarms only),
 (a shell in a privileged device is root on the host). Every argument is
 checked; a refused call exits 2.
 
+## Sandboxes for xNMS (`sandbox`)
+
+With `SANDBOX_SEED_ROOT` set in `/etc/xcesp-swarm/delegate.conf`, group
+xnms creates and destroys swarms named `sbx-<name>` through the delegate
+(`XNMS-INTERFACE.md` §3.2):
+
+```
+sudo -n /usr/local/sbin/xcesp-swarm-delegate sandbox create sbx-lab1 \
+     --nodes 3 --image xcesp:1.1.1-dev5 --seed-dir /var/lib/xnms/sandboxes/t1/lab1 \
+     --nets "net1" --links "001:eth2-002:eth2"
+sudo -n /usr/local/sbin/xcesp-swarm-delegate sandbox destroy sbx-lab1
+```
+
+Limits come from the same file (`SANDBOX_IDS`, `SANDBOX_MAX_NODES`,
+`SANDBOX_MAX_TOTAL`). The seed files are read as the calling user, only
+`xcespserver.conf` and `ports` (per device or `default/`), and copied to
+`/etc/xcesp-swarm/sandbox-seeds/<name>/`.
+
 ## State
 
 `/var/lib/xcesp-swarm/<swarm>/<swarm>-NNN/{cfg,lib,dsk,log}` has the same

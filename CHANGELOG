@@ -1,5 +1,19 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- xcesp-swarm-delegate `sandbox create|up|down|recreate|destroy` for
+  `sbx-<name>` swarms (XNMS-INTERFACE 2.8 §3.2, xNMS phase 3b): limits and
+  enabling from delegate.conf (`SANDBOX_SEED_ROOT`, `SANDBOX_IDS`,
+  `SANDBOX_MAX_NODES`, `SANDBOX_MAX_TOTAL`; disabled by default); seed
+  files read as the calling user, only `xcespserver.conf` / `ports`, staged
+  root-owned; image must be a loaded `xcesp:<tag>`.  Read commands, reset
+  and restart accept `sbx-*`; `list` shows them.
+- xcesp-swarm `init` checks every argument before writing the definition
+  (the file is sourced as root): `--links`, `--image`, `--cpus`, `--memory`,
+  `--mgmt-subnet`, `--nets`, `--seed-dir`, `--seed` could inject shell
+  commands.  Written atomically.  Swarm names may contain `-` (max 24).
+
 ## 1.1.1-dev6
 
 - Bundles xcespserver 1.1.1-dev3, xcespcli 1.1.1-dev2, xcespproc 1.1.1-dev1,

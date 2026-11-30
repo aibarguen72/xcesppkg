@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.7.1, 2026-11-30; accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.8 draft, 2026-11-30; 2.7.1 accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -76,6 +76,13 @@ xcespserver 1.1.1-dev3, xcesppkg 1.1.1-dev5).
 runs `system activate`, so the seed's users and keys are in effect when it
 returns, as with the container path (§3). Before (xcesppkg 1.1.1-dev5 and
 earlier checkouts), sshd stayed on the keys of the previous job.
+
+**Changes in version 2.8** (draft, owner-approved design 2026-11-30; built on
+`next`, under test on XNMS1): sandbox swarms that group `xnms` creates and
+destroys through the delegate (§3.2, xNMS phase 3b). Swarm names may
+contain `-` (max 24). `xcesp-swarm init` checks every argument before it
+writes a definition. Instance names refuse shell metacharacters
+(xcespconfig 1.1.1-dev1, ikata-agents#85; §2.1).
 
 ## 0. Baseline
 
@@ -431,6 +438,50 @@ aaa` user for xNMS with the **xNMS public key** and `sshd-integration
 true`. A `reset` therefore leaves the twin reachable with the key. The
 xNMS side documents this in its `docs/deploy-xnms1.md`. When the xNMS key
 changes, the seeds are updated and the twins reset.
+
+### 3.2 Sandbox swarms for xNMS (2.8)
+
+*Built 2026-11-30 on `next`; owner-approved design; test under sudo on
+XNMS1 pending.* Group `xnms` creates and destroys whole swarms named
+`sbx-<name>` (`[a-z0-9-]{1,20}`, not ending in `-`) through one delegate
+command. Preprod and twins are never touched by it.
+
+```
+sudo -n /usr/local/sbin/xcesp-swarm-delegate sandbox create sbx-<name> \
+     --nodes N --image xcesp:<tag> --seed-dir <dir> [--nets "<n1> .."] [--links "<a>:<if>-<b>:<if> .."]
+sudo -n /usr/local/sbin/xcesp-swarm-delegate sandbox up|down|destroy sbx-<name>
+sudo -n /usr/local/sbin/xcesp-swarm-delegate sandbox recreate sbx-<name> <dev>|all
+```
+
+`status`, `health`, `show`, `inventory`, `reset` and `restart` (§3.1)
+accept `sbx-*` swarms too, and `list` shows them.
+
+**Enabling and limits** — keys in the root-owned `delegate.conf`, read
+and never sourced:
+
+| Key | Meaning |
+|---|---|
+| `SANDBOX_SEED_ROOT` | `--seed-dir` must resolve below it; empty = sandboxes disabled (the default) |
+| `SANDBOX_IDS` | range of swarm ids for sandboxes, e.g. `40-55`; `create` takes the first free one |
+| `SANDBOX_MAX_NODES` | devices per sandbox |
+| `SANDBOX_MAX_TOTAL` | devices over all sandboxes |
+
+**`create`** checks every value, then: the image must be `xcesp:<tag>` and
+already loaded on the host (no pull). The seed files are read **as the
+calling user** (sudo's `SUDO_USER`), never as root, and only these:
+`<dir>/default/{xcespserver.conf,ports}` and
+`<dir>/sbx-<name>-NNN/{xcespserver.conf,ports}`, at most 1 MiB each. Other
+files (ini) are ignored. A symlink or hard link in the seed dir therefore
+gives no more than the caller could read anyway. The files are copied into
+a root-owned staging dir; the swarm runs with `LICENSE_ENFORCE=false`.
+`create` = define + `up` (exit status of `up`); the device names, MACs,
+LINKS and ports rules of §4 apply.
+
+**`destroy`** removes containers, networks, state, the definition and the
+staged seed (the id is free again). **`recreate`** applies a changed ports
+file only after a new `create` (the staged copy is taken at `create`).
+
+Refusals exit 2 with one `xcesp-swarm-delegate: …` line, as in §3.1.
 
 ## 4. Ports and topology (request 3)
 

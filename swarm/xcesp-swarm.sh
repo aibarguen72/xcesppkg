@@ -137,7 +137,8 @@ load_conf() {
 }
 
 check_name() {
-    [[ "$1" =~ ^[a-z][a-z0-9]{0,11}$ ]] || die "bad swarm name '$1' (a-z, 0-9, starts with a letter, max 12)"
+    [[ "$1" =~ ^[a-z][a-z0-9-]{0,23}$ ]] && [[ "$1" != *- ]] \
+        || die "bad swarm name '$1' (a-z, 0-9, '-', starts with a letter, max 24)"
     [ "$1" != delegate ] || die "swarm name 'delegate' is reserved ($ETC/delegate.conf)"
 }
 # Swarm definitions in $ETC: every *.conf except delegate.conf.
@@ -738,19 +739,42 @@ cmd_init() {
         esac
     done
     [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -ge 1 ] && [ "$id" -le 55 ] || die "init: --id 1..55 required (unique per host)"
+    # Every value is checked BEFORE the definition is written: the file is
+    # sourced as root by every later command (and init is reachable through
+    # xcesp-swarm-delegate sandbox).
+    [[ "$nodes" =~ ^[0-9]{1,3}$ ]] && [ "$nodes" -ge 1 ] || die "init: --nodes must be 1..999"
+    [ -z "$image" ] || [[ "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,199}$ ]] || die "init: bad --image '$image'"
+    [ -z "$subnet" ] || [[ "$subnet" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] || die "init: bad --mgmt-subnet '$subnet'"
+    local t
+    for t in $nets; do
+        [[ "$t" =~ ^[a-z][a-z0-9]{0,7}$ ]] || die "bad network name '$t'"
+        [[ "$t" =~ ^l[0-9]{3}$ ]] && die "network name '$t' is reserved for links"
+    done
+    [[ "$nets" =~ ^[a-z0-9\ ]*$ ]] || die "init: bad --nets"
+    for t in $links; do
+        [[ "$t" =~ ^[0-9]{1,3}:[A-Za-z0-9_.]{1,15}-[0-9]{1,3}:[A-Za-z0-9_.]{1,15}$ ]] \
+            || die "init: bad --links entry '$t' (<dev>:<if>-<dev>:<if>)"
+    done
+    [[ "$links" =~ ^[A-Za-z0-9_.:\ -]*$ ]] || die "init: bad --links"
+    [ -z "$cpus" ] || [[ "$cpus" =~ ^[0-9]{1,3}(\.[0-9]{1,2})?$ ]] || die "init: bad --cpus '$cpus'"
+    [ -z "$mem" ] || [[ "$mem" =~ ^[0-9]{1,6}[bkmgBKMG]?$ ]] || die "init: bad --memory '$mem'"
+    [ -z "$seed" ] || { [[ "$seed" =~ ^/[A-Za-z0-9._/@+-]*$ ]] && [ -d "$seed" ]; } || die "init: bad --seed-dir '$seed'"
+    [ -z "$seedname" ] || { [[ "$seedname" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] && [[ "$seedname" != *..* ]]; } \
+        || die "init: bad --seed '$seedname'"
+    [[ "$lic" =~ ^(true|false)$ ]] || die "init: --license-enforce true|false"
     local f="$ETC/$name.conf" o
     [ -f "$f" ] && [ "$force" = 0 ] && die "$f exists (--force to overwrite)"
     for o in $(swarm_confs); do
         [ "$o" != "$f" ] || continue
         grep -qE "^SWARM_ID=$id([^0-9]|\$)" "$o" && die "id $id already used by $(basename "$o" .conf)"
     done
-    local t
-    for t in $nets; do [[ "$t" =~ ^[a-z][a-z0-9]{0,7}$ ]] || die "bad network name '$t'"; done
     need_engine
     image="${image:-$(latest_image)}"
     [ -n "$image" ] || die "no xcesp image loaded (podman load -i xcesp-<ver>-x86_64.tar)"
+    [[ "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,199}$ ]] || die "init: bad image '$image'"
     mkdir -p "$ETC"
-    cat > "$f" <<EOF
+    local tmpf; tmpf=$(mktemp "$ETC/.$name.conf.XXXXXX")
+    cat > "$tmpf" <<EOF
 # xcesp-swarm definition: $name (written $(ts); edit, then: xcesp-swarm up $name)
 SWARM_ID=$id                 # unique per host: networks, bridges xs${id}*, MACs 02:58:$(printf %02x "$id"):..
 NODES=$nodes                     # devices $name-001 .. (xcesp-swarm scale $name <N>)
@@ -767,6 +791,7 @@ SEED_DIR="$seed"                  # optional: <dir>/<device>/ or <dir>/default/ 
 LICENSE_ENFORCE=$lic              # [SERVER] LICENSE_ENFORCE written into each device at creation
 #STATE_DIR=$SHOME/$name    # per-device state directories
 EOF
+    chmod 0644 "$tmpf" && mv -f "$tmpf" "$f"
     echo "defined swarm $name: $f"
     load_conf "$name"
     cmd_show_short
@@ -1035,6 +1060,16 @@ EOF
 # (status, health, inventory, list, show).  Space separated, e.g. "twins".
 # The preprod swarm is managed like field nodes: do not list it.
 DELEGATE_SWARMS=""
+# Sandboxes (XNMS-INTERFACE §3.2): group xnms may create / destroy swarms
+# named sbx-<name>.  Empty SANDBOX_SEED_ROOT = disabled.  Example:
+#   SANDBOX_SEED_ROOT="/var/lib/xnms/sandboxes"   seed dirs must be below it
+#   SANDBOX_IDS="40-55"                           ids (mgmt 10.<200+id>.0.0/16)
+#   SANDBOX_MAX_NODES=20                          devices per sandbox
+#   SANDBOX_MAX_TOTAL=30                          devices over all sandboxes
+SANDBOX_SEED_ROOT=""
+SANDBOX_IDS="40-55"
+SANDBOX_MAX_NODES=20
+SANDBOX_MAX_TOTAL=30
 EOF
         chmod 0644 "$ETC/delegate.conf"
     fi

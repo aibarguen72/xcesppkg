@@ -13,11 +13,27 @@
 #   reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]
 #                      <name> = a seed under /etc/xcesp-swarm/seeds/, not a path
 #   restart <swarm> <dev>
+#   sandbox create sbx-<name> --nodes N --image xcesp:<tag> --seed-dir <dir>
+#                  [--nets "<n1> <n2>.."] [--links "<a>:<if>-<b>:<if> .."]
+#   sandbox up|down|destroy sbx-<name>
+#   sandbox recreate sbx-<name> <dev>|all
 #
 # Only swarms listed in /etc/xcesp-swarm/delegate.conf (DELEGATE_SWARMS="a b",
-# root-owned, not group/world writable) are accepted.  exec, shell, log,
-# install, init, up, down, scale and destroy are never delegated: devices are
-# privileged containers, so a shell in one is root on the host.
+# root-owned, not group/world writable) are accepted, plus sandbox swarms
+# `sbx-<name>` when sandboxes are enabled (XNMS-INTERFACE §3.2) by these
+# keys in the same file (read, never sourced):
+#   SANDBOX_SEED_ROOT="/var/lib/xnms/sandboxes"  --seed-dir must be below it;
+#                     empty = sandboxes disabled
+#   SANDBOX_IDS="40-55"        swarm ids for sandboxes (mgmt subnets 10.<200+id>)
+#   SANDBOX_MAX_NODES=20       devices per sandbox
+#   SANDBOX_MAX_TOTAL=30       devices over all sandboxes
+# Seed files are read as the calling user (sudo's SUDO_USER), never as
+# root: only <dir>/default/{xcespserver.conf,ports} and
+# <dir>/sbx-<name>-NNN/{xcespserver.conf,ports}, at most 1 MiB each, copied
+# into a root-owned staging dir.  Sandboxes run with LICENSE_ENFORCE=false.
+# exec, shell, log, install, scale and init/up/down/destroy of other swarms
+# are never delegated: devices are privileged containers, so a shell in one
+# is root on the host.
 # Every argument is checked here; xcesp-swarm then runs with a clean
 # environment.  Exit status: that of xcesp-swarm, or 2 for a refused call.
 set -euo pipefail
@@ -39,20 +55,133 @@ refuse() { echo "xcesp-swarm-delegate: $*" >&2; exit 2; }
 read -r own mode < <(stat -c '%u %a' "$CONF")
 [ "$own" = 0 ] || refuse "$CONF is not owned by root"
 (( (8#$mode & 8#022) == 0 )) || refuse "$CONF is group or world writable"
-ALLOWED=$(sed -n 's/^[[:space:]]*DELEGATE_SWARMS[[:space:]]*=[[:space:]]*"\{0,1\}\([a-z0-9 ]*\)"\{0,1\}[[:space:]]*$/\1/p' "$CONF" | tail -1)
-[ -n "${ALLOWED// /}" ] || refuse "DELEGATE_SWARMS is empty in $CONF: nothing is delegated"
+# KEY="value" from delegate.conf, only when the value matches $2 (else "").
+conf_get() {
+    local v
+    v=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*\$/\1/p" "$CONF" | tail -1)
+    [[ "$v" =~ $2 ]] && echo "$v" || true
+}
+ALLOWED=$(conf_get DELEGATE_SWARMS '^[a-z0-9 ]*$')
+SB_ROOT=$(conf_get SANDBOX_SEED_ROOT '^/[A-Za-z0-9._/-]+$')
+SB_IDS=$(conf_get SANDBOX_IDS '^[0-9]{1,2}-[0-9]{1,2}$')
+SB_MAX=$(conf_get SANDBOX_MAX_NODES '^[0-9]{1,3}$')
+SB_TOTAL=$(conf_get SANDBOX_MAX_TOTAL '^[0-9]{1,4}$')
+[ -n "${ALLOWED// /}" ] || [ -n "$SB_ROOT" ] \
+    || refuse "DELEGATE_SWARMS and SANDBOX_SEED_ROOT are empty in $CONF: nothing is delegated"
 
+is_sandbox() { [[ "$1" =~ ^sbx-[a-z0-9-]{1,20}$ ]] && [[ "$1" != *- ]]; }
 swarm_ok() {
     local s="$1" a
-    [[ "$s" =~ ^[a-z][a-z0-9]{0,11}$ ]] || refuse "bad swarm name '$s'"
+    [[ "$s" =~ ^[a-z][a-z0-9-]{0,23}$ ]] || refuse "bad swarm name '$s'"
     for a in $ALLOWED; do [ "$a" = "$s" ] && return 0; done
+    if [ -n "$SB_ROOT" ] && is_sandbox "$s"; then
+        [ -f "$ETC/$s.conf" ] || refuse "sandbox '$s' does not exist"
+        return 0
+    fi
     refuse "swarm '$s' is not delegated ($CONF)"
 }
 dev_ok() {   # 7, 007, <swarm>-007
     [[ "$2" =~ ^[0-9]{1,3}$ || "$2" =~ ^$1-[0-9]{3}$ ]] || refuse "bad device '$2'"
 }
 
-run() { exec env -i PATH="$PATH" LANG=C.UTF-8 HOME=/root "$SWARM_BIN" "$@"; }
+run()    { exec env -i PATH="$PATH" LANG=C.UTF-8 HOME=/root "$SWARM_BIN" "$@"; }
+run_nx() { env -i PATH="$PATH" LANG=C.UTF-8 HOME=/root "$SWARM_BIN" "$@"; }
+
+# ---------------------------------------------------------------- sandboxes
+SB_STAGE=$ETC/sandbox-seeds
+sb_enabled() {
+    [ -n "$SB_ROOT" ] || refuse "sandboxes are disabled (SANDBOX_SEED_ROOT empty in $CONF)"
+    [ -n "$SB_IDS" ] && [ -n "$SB_MAX" ] && [ -n "$SB_TOTAL" ] \
+        || refuse "SANDBOX_IDS, SANDBOX_MAX_NODES and SANDBOX_MAX_TOTAL must be set in $CONF"
+}
+sb_name() { is_sandbox "${1:-}" || refuse "bad sandbox name '${1:-}' (sbx-[a-z0-9-]{1,20})"; }
+sb_exists() { [ -f "$ETC/$1.conf" ] || refuse "sandbox '$1' does not exist"; }
+
+# The user whose files are read: sudo's caller, never root.
+sb_reader() {
+    local u="${SUDO_USER:-}"
+    [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$u" != root ] && id -u "$u" >/dev/null 2>&1 \
+        || refuse "sandbox create must run through sudo as the sandbox owner (SUDO_USER)"
+    echo "$u"
+}
+# Copy seed file $2 (path below the seed dir) to $3, read as user $1;
+# missing = skipped; not a regular file or > 1 MiB = refused.
+sb_copy() {
+    local u="$1" src="$2" dst="$3" data
+    runuser -u "$u" -- test -e "$src" 2>/dev/null || return 0
+    runuser -u "$u" -- test -f "$src" || refuse "seed: $src is not a regular file"
+    data=$(runuser -u "$u" -- head -c 1048577 -- "$src" | base64 -w0) || refuse "seed: cannot read $src as $u"
+    [ "$(printf '%s' "$data" | base64 -d | wc -c)" -le 1048576 ] || refuse "seed: $src is larger than 1 MiB"
+    install -d -m 0700 -o root -g root "$(dirname "$dst")"
+    printf '%s' "$data" | base64 -d > "$dst"
+    chmod 0600 "$dst"
+}
+
+sandbox_create() {
+    local name="$1"; shift
+    sb_name "$name"
+    [ ! -e "$ETC/$name.conf" ] || refuse "sandbox '$name' already exists"
+    local nodes="" image="" seed="" nets="" links=""
+    while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || refuse "sandbox create: $1 needs a value"
+        case "$1" in
+            --nodes)    nodes="$2" ;;
+            --image)    image="$2" ;;
+            --seed-dir) seed="$2" ;;
+            --nets)     nets="$2" ;;
+            --links)    links="$2" ;;
+            *) refuse "sandbox create: option '$1' is not delegated" ;;
+        esac
+        shift 2
+    done
+    [[ "$nodes" =~ ^[0-9]{1,3}$ ]] && [ "$nodes" -ge 1 ] && [ "$nodes" -le "$SB_MAX" ] \
+        || refuse "sandbox create: --nodes 1..$SB_MAX"
+    local total=0 f n
+    for f in "$ETC"/sbx-*.conf; do
+        [ -f "$f" ] || continue
+        n=$(sed -n 's/^NODES=\([0-9]\{1,3\}\).*/\1/p' "$f" | head -1)
+        total=$(( total + ${n:-0} ))
+    done
+    [ $(( total + nodes )) -le "$SB_TOTAL" ] \
+        || refuse "sandbox create: $total devices in sandboxes + $nodes > SANDBOX_MAX_TOTAL=$SB_TOTAL"
+    [[ "$image" =~ ^(localhost/)?xcesp:[A-Za-z0-9._-]{1,64}$ ]] \
+        || refuse "sandbox create: --image must be xcesp:<tag>"
+    podman image exists "$image" 2>/dev/null || refuse "sandbox create: image $image is not loaded on this host"
+    local t
+    for t in $nets; do [[ "$t" =~ ^[a-z][a-z0-9]{0,7}$ ]] || refuse "sandbox create: bad network name '$t'"; done
+    [[ "$nets" =~ ^[a-z0-9\ ]{0,80}$ ]] || refuse "sandbox create: bad --nets"
+    for t in $links; do
+        [[ "$t" =~ ^[0-9]{1,3}:[A-Za-z0-9_.]{1,15}-[0-9]{1,3}:[A-Za-z0-9_.]{1,15}$ ]] \
+            || refuse "sandbox create: bad --links entry '$t'"
+    done
+    [[ "$links" =~ ^[A-Za-z0-9_.:\ -]{0,4000}$ ]] || refuse "sandbox create: bad --links"
+    # The seed dir: below SANDBOX_SEED_ROOT (resolved), read as the caller.
+    local u root real
+    u=$(sb_reader)
+    root=$(realpath -e -- "$SB_ROOT" 2>/dev/null) || refuse "SANDBOX_SEED_ROOT $SB_ROOT does not exist"
+    [[ "$seed" =~ ^/[A-Za-z0-9._/-]+$ ]] || refuse "sandbox create: bad --seed-dir"
+    real=$(runuser -u "$u" -- realpath -e -- "$seed" 2>/dev/null) || refuse "sandbox create: --seed-dir not found"
+    [[ "$real" == "$root"/* ]] || refuse "sandbox create: --seed-dir must be below $SB_ROOT"
+    # Free id in SANDBOX_IDS
+    local lo="${SB_IDS%-*}" hi="${SB_IDS#*-}" id="" i used
+    used=" $(sed -n 's/^SWARM_ID=\([0-9]\{1,2\}\).*/\1/p' "$ETC"/*.conf 2>/dev/null | tr '\n' ' ') "
+    for ((i = 10#$lo; i <= 10#$hi && i <= 55; i++)); do
+        [[ "$used" == *" $i "* ]] || { id=$i; break; }
+    done
+    [ -n "$id" ] || refuse "sandbox create: no free id in SANDBOX_IDS=$SB_IDS"
+    # Stage the allowed seed files (root-owned copy, read as the caller)
+    local stage="$SB_STAGE/$name" d k
+    rm -rf -- "$stage"
+    install -d -m 0700 -o root -g root "$SB_STAGE" "$stage"
+    for d in default $(for ((k = 1; k <= nodes; k++)); do printf '%s-%03d ' "$name" "$k"; done); do
+        sb_copy "$u" "$real/$d/xcespserver.conf" "$stage/$d/xcespserver.conf"
+        sb_copy "$u" "$real/$d/ports" "$stage/$d/ports"
+    done
+    run_nx init "$name" --id "$id" --nodes "$nodes" --image "$image" --nets "$nets" \
+        --links "$links" --seed-dir "$stage" --license-enforce false \
+        || { rm -rf -- "$stage"; exit 1; }
+    run up "$name"
+}
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -60,7 +189,8 @@ case "$cmd" in
         [ $# = 0 ] || refuse "list takes no arguments"
         # Only the delegated swarms' rows (and the header).
         out=$(env -i PATH="$PATH" LANG=C.UTF-8 HOME=/root "$SWARM_BIN" list)
-        awk -v allowed=" $ALLOWED " 'NR == 1 || index(allowed, " " $1 " ")' <<< "$out"
+        awk -v allowed=" $ALLOWED " -v sb="${SB_ROOT:+1}" \
+            'NR == 1 || index(allowed, " " $1 " ") || (sb && $1 ~ /^sbx-/)' <<< "$out"
         ;;
     status)
         [ $# -ge 1 ] && [ $# -le 2 ] || refuse "usage: status <swarm> [--problems]"
@@ -99,8 +229,31 @@ case "$cmd" in
             esac
         done
         run "${args[@]}" ;;
+    sandbox)
+        sb_enabled
+        sub="${1:-}"; [ $# -gt 0 ] && shift
+        case "$sub" in
+            create)
+                [ $# -ge 1 ] || refuse "usage: sandbox create sbx-<name> --nodes N --image xcesp:<tag> --seed-dir <dir> [--nets ..] [--links ..]"
+                sandbox_create "$@" ;;
+            up|down)
+                [ $# = 1 ] || refuse "usage: sandbox $sub sbx-<name>"
+                sb_name "$1"; sb_exists "$1"; run "$sub" "$1" ;;
+            recreate)
+                [ $# = 2 ] || refuse "usage: sandbox recreate sbx-<name> <dev>|all"
+                sb_name "$1"; sb_exists "$1"
+                [ "$2" = all ] || dev_ok "$1" "$2"
+                run recreate "$1" "$2" ;;
+            destroy)
+                [ $# = 1 ] || refuse "usage: sandbox destroy sbx-<name>"
+                sb_name "$1"; sb_exists "$1"
+                run_nx destroy "$1" --purge --yes
+                rm -f -- "$ETC/$1.conf"; rm -rf -- "${SB_STAGE:?}/$1"
+                echo "sandbox $1 destroyed" ;;
+            *) refuse "usage: sandbox create|up|down|recreate|destroy ..." ;;
+        esac ;;
     ""|help|-h|--help)
         sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
     *)
-        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart)" ;;
+        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, sandbox)" ;;
 esac
