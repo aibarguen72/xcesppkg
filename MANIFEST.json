@@ -1,7 +1,7 @@
 {
-  "version": "1.1.1-dev5",
-  "x86_64": "xcespkg-1.1.1-dev5.tar.gz",
+  "version": "1.1.1-dev6",
+  "x86_64": "xcespkg-1.1.1-dev6.tar.gz",
   "sha256": {
-    "x86_64": "5157e291a0089cc4fa755cddfda5137c4a5191ac28b398580df99afd6aac5427"
+    "x86_64": "ff6c6e575ae4c3877020d5abc4c852dc6bbb6e25e139caae51894bc75cb64882"
   }
 }

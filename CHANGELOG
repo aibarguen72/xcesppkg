@@ -1,7 +1,11 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.1.1-dev6
 
+- Bundles xcespserver 1.1.1-dev3, xcespcli 1.1.1-dev2, xcespproc 1.1.1-dev1,
+  xcespwdog 1.0.1, xcespweb 1.0.1 (binaries unchanged since 1.1.1-dev5; the
+  container image xcesp:1.1.1-dev5 stays current).  XNMS-INTERFACE 2.7.1,
+  accepted by xNMS.
 - xcesp-swarm `reset --soft` runs `system activate` after `--replace-config`
   + `save`: a commit does not reach sshd / users / AAA, so after a job that
   changed and activated keys, sshd stayed on that job's keys (xNMS twin
