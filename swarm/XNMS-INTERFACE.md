@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.7, 2026-11-30, owner-approved; 2.6.1 accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.7, 2026-11-30; accepted by xNMS)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -281,7 +281,7 @@ node is back.
 ## 3. Resetting a device (request 2)
 
 *Built 2026-11-29 (delivery step 6), released in xcesppkg 1.1.1-dev3
-(xcesp-swarm lives in the xcesppkg repo; image `xcesp:1.1.1-dev3` pending).*
+(xcesp-swarm lives in the xcesppkg repo; image `xcesp:1.1.1-dev3` and later).*
 
 ```
 xcesp-swarm reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]
@@ -761,9 +761,9 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
    *Built 2026-11-29 on `next` (tested rootless; the delegate under sudo
    is tested on XNMS1).*
 7. **`--replace-config`** and `reset --soft` (needed to seed twins from
-   backups, §6.2). *Released in xcesppkg 1.1.1-dev3 (xcespcli 1.1.1-dev2);
-   image `xcesp:1.1.1-dev3` pending. The list of point 4 in §9 is not done
-   yet.*
+   backups, §6.2). *Released in xcesppkg 1.1.1-dev3 (xcespcli 1.1.1-dev2),
+   image `xcesp:1.1.1-dev3` and later. The list of point 4 in §9 followed in
+   2.6 (§4.2).*
 8. **Ports file and point-to-point `LINKS`.** *Built 2026-11-30 on `next`
    (tested rootless), plus `recreate`; ships in the next xcesppkg
    pre-release (xcesp-swarm runs from the checkout, no new image needed).*
