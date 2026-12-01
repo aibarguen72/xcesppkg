@@ -1,5 +1,14 @@
 # Changelog - xcesppkg
 
+## unreleased (fix/ikata-79-dsp-libs-sw-install)
+
+- xcesp-activate `--dsp-libs`: installs the missing VTRUNK DSP libraries
+  (opus, speexdsp, spandsp; dnf, or apt-get with the install.sh package
+  candidates), best effort with a 5 min timeout, and exits.  Run by
+  xcespserver's `software-install` through the sudoers.d/xcesp-reboot rule,
+  which now also allows it.  The start-up check keeps the WARNING while a
+  library is missing; still no package install at service start
+  (ikata-agents#79).
 ## unreleased (fix/ikata-86-respawn-reset-exit-status)
 
 - `cfg/xcespwdog.ini` and `docker/xcespwdog.ini`: every `[process.N]`
