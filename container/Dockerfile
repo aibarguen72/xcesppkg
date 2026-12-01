@@ -22,7 +22,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libsodium23 libsnmp40t64 libcrypt1 snmpd snmp \
         python3 python3-venv \
-        frr strongswan-swanctl strongswan-charon \
+        frr frr-pythontools strongswan-swanctl strongswan-charon \
         iproute2 iptables procps sudo libcap2-bin kmod util-linux \
         isc-dhcp-client dnsmasq-base chrony hostapd wpasupplicant \
         libopus0 libspandsp2t64 libspeexdsp1 \

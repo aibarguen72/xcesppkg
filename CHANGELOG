@@ -6,6 +6,13 @@
   (exit 0) and status key `server/processes/restart-needed` (additions,
   contract version unchanged).
 
+## unreleased (master)
+
+- `frr-pythontools` (FRR's `frr-reload.py`) added to the container image
+  and the ISO preseed: xcespproc (xcesp-on-rtr) loads only the delta into
+  FRR so config removed by a commit leaves the running FRR.  install.sh
+  warns when FRR is installed without `frr-reload.py`.
+
 ## 1.1.1-dev9
 
 - Bundles xcespserver 1.1.1-dev5, xcespcli 1.1.1-dev4, xcespproc 1.1.1-dev2,

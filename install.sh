@@ -346,6 +346,13 @@ if getent group frr > /dev/null 2>&1; then
     else
         info "  frrinit.sh not found — skipping FRR sudoers rule (install FRR first)"
     fi
+    # frr-reload.py: xcespproc loads only the delta, so config removed by a
+    # commit leaves the running FRR.  Without it, removals stay in FRR until
+    # it restarts.  Fedora ships it with frr; Debian/Ubuntu in frr-pythontools.
+    if [ ! -x /usr/libexec/frr/frr-reload.py ] && [ ! -x /usr/lib/frr/frr-reload.py ]; then
+        warn "  frr-reload.py not found: config removed by a commit stays in FRR until it restarts"
+        warn "    apt-get install frr-pythontools   (Debian/Ubuntu)"
+    fi
 else
     info "  frr group not found — FRR not installed, skipping"
 fi
