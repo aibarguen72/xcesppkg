@@ -1,7 +1,15 @@
 # Changelog - xcesppkg
 
-## unreleased (master)
+## 1.1.1-dev9
 
+- Bundles xcespserver 1.1.1-dev5, xcespcli 1.1.1-dev4, xcespproc 1.1.1-dev2,
+  xcespwdog 1.0.2, xcespweb 1.0.1 (xcespconfig 1.1.1-dev1, evapplication
+  1.0.2, xcesp-on-rtr 1.0.2, xcesp-on-pw 1.1.1-dev1, xcesp-on-xc
+  1.1.1-dev2).
+- xcespcli 1.1.1-dev4: `show tdm-pw <name>` on a SAToP pw with `framer e1`
+  adds a `--- Framer E1 ---` section (frame alignment and bit offset, CRC-4 /
+  CAS multiframe state, frames rx / tx, FAS errors / LOF, CRC-4 and CAS
+  multiframe errors, remote alarm frames).
 - xcesp-activate: at the FIRST start of each version (marker
   `/var/xcesp/.dsp-install-version`), when VTRUNK DSP libraries are missing,
   starts `xcesp-activate --dsp-libs` once in the background (transient
