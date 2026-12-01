@@ -1,5 +1,16 @@
 # Changelog - xcesppkg
 
+## unreleased (master)
+
+- xcesp-activate: at the FIRST start of each version (marker
+  `/var/xcesp/.dsp-install-version`), when VTRUNK DSP libraries are missing,
+  starts `xcesp-activate --dsp-libs` once in the background (transient
+  systemd unit `xcesp-dsp-install` after network-online, `setsid` without
+  systemd), log `dsk/log/dsp-install.log`.  Covers the first CLI upgrade
+  from a release without #79, whose `software-install` runs in the old
+  xcespserver.  Later starts of the same version only warn; XCESP needs a
+  restart once the libraries are installed (ikata-agents#90).
+
 ## 1.0.3
 
 - Bundles xcespserver 1.0.2, xcespcli 1.0.2, xcespproc 1.0.3, xcespwdog 1.0.2

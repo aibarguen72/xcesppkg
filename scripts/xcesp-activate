@@ -864,6 +864,39 @@ if [ "$(uname -m)" = "x86_64" ]; then
         else
             log "           install with: apt-get install libopus0 libspeexdsp1 libspandsp2t64 (or libspandsp2)"
         fi
+        # ikata-agents#90: `software-install` runs in the OLD xcespserver, so
+        # the first CLI upgrade from a release without #79 never starts the
+        # install.  At the FIRST start of each version, start the same
+        # best-effort install (--dsp-libs) once, in the background: no network
+        # wait in the boot path, and later starts of the same version only
+        # warn.  A transient systemd unit keeps dnf / apt out of xcesp.service's
+        # cgroup, so a stack restart cannot kill it mid-transaction.
+        # xcespproc loads the libraries once, so XCESP needs a restart after.
+        _dsp_ver=$(head -1 "$MAINSW/VERSION" 2>/dev/null || true)
+        _dsp_mark="$XCESP_BASE/.dsp-install-version"
+        if [ -n "$_dsp_ver" ] && [ "$(cat "$_dsp_mark" 2>/dev/null || true)" != "$_dsp_ver" ]; then
+            echo "$_dsp_ver" > "$_dsp_mark" || true
+            _dsp_log=/dev/null
+            if [ -d "$XCESP_BASE/dsk/log" ]; then
+                _dsp_log="$XCESP_BASE/dsk/log/dsp-install.log"
+                { echo "$(date '+%F %T') first start of $_dsp_ver, missing:$_dsp_m"; } > "$_dsp_log" 2>/dev/null || true
+                chown "$XCESP_USER:$XCESP_GROUP" "$_dsp_log" 2>/dev/null || true
+            fi
+            _dsp_started=0
+            if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
+                systemd-run --quiet --no-block --collect --unit=xcesp-dsp-install \
+                    --property=Wants=network-online.target \
+                    --property=After=network-online.target \
+                    /bin/sh -c "exec $BINDIR/xcesp-activate --dsp-libs >>'$_dsp_log' 2>&1" \
+                    >/dev/null 2>&1 && _dsp_started=1
+            fi
+            if [ "$_dsp_started" = 0 ]; then
+                setsid "$BINDIR/xcesp-activate" --dsp-libs >>"$_dsp_log" 2>&1 </dev/null &
+                _dsp_started=1
+            fi
+            log "           first start of $_dsp_ver: installing them in the background (up to 5 min),"
+            log "           log $_dsp_log — restart XCESP when it finishes"
+        fi
     fi
 fi
 
