@@ -1,7 +1,20 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.1.1-dev8
 
+- Bundles xcespserver 1.1.1-dev5, xcespcli 1.1.1-dev3, xcespproc 1.1.1-dev2,
+  xcespwdog 1.0.2, xcespweb 1.0.1 (xcespconfig 1.1.1-dev1, evapplication
+  1.0.2, xcesp-on-rtr 1.0.2, xcesp-on-pw 1.1.1-dev1, xcesp-on-xc
+  1.1.1-dev2).
+- SAToP (RFC 4553, xcesp-on-pw 1.1.1-dev1): `type satop` + `framer e1`
+  (+ `framer-crc4`, CAS via `signaling`) + `bind ds0xc` / `ds1xc`: the
+  unstructured E1 is deframed into the domain XC like a CESoPSN pw.
+- Every 1.0.3 fix (forward merge, see `## 1.0.3` below): validation hooks
+  without a shell (#85), watchdog respawn count reset + exit status (#86),
+  mGRE underlay device (#87), undecryptable secrets (#88), charon per-router
+  file log (#89), CLI upgrade installs missing VTRUNK DSP libraries
+  (`xcesp-activate --dsp-libs`, #79), tdmtest stuck CAS line (#75),
+  async-over last character (#82), VTRUNK TDM bearer CRC (#81).
 - xcesp-swarm `destroy` (and `sandbox destroy`) removes the swarm id's
   bridges that root podman leaves on the host (xs<id>m / n<k> / l<k>, only
   when nothing is attached); `up` clears such leftovers before creating the
