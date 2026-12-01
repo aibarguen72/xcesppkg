@@ -9,6 +9,8 @@
 # Also callable manually:  sudo xcesp-activate
 #   --config  configuration-derived settings only, safe while XCESP runs
 #             (`system activate` from xcespcli, through sudo).
+#   --dsp-libs  install the missing VTRUNK DSP libraries, best effort, and
+#             exit (`software-install` from xcespcli, through sudo).
 
 set -euo pipefail
 
@@ -21,11 +23,64 @@ XCESP_GROUP=xcesp
 log() { echo "xcesp-activate: $*" >&2; }
 
 CONFIG_ONLY=0
+DSP_ONLY=0
 case "${1:-}" in
-    --config) CONFIG_ONLY=1 ;;
-    "")       ;;
-    *) echo "usage: xcesp-activate [--config]" >&2; exit 2 ;;
+    --config)   CONFIG_ONLY=1 ;;
+    --dsp-libs) DSP_ONLY=1 ;;
+    "")         ;;
+    *) echo "usage: xcesp-activate [--config | --dsp-libs]" >&2; exit 2 ;;
 esac
+
+# ---------------------------------------------------------------------------
+# --dsp-libs: install the DSP libraries xcespproc dlopen()s for VTRUNK
+# (libopus, libspeexdsp, libspandsp) when missing — the install.sh step for a
+# system upgraded only through the CLI (ikata-agents#79).  Started in the
+# background by xcespserver's `software-install`, never at service start.
+# Best effort: an offline host only logs; the start-up check below keeps
+# warning while any library is missing.
+# ---------------------------------------------------------------------------
+if [ "$DSP_ONLY" = 1 ]; then
+    [ "$(uname -m)" = "x86_64" ] || { log "DSP libraries: not needed on $(uname -m)"; exit 0; }
+    _dsp_m=""
+    ldconfig -p 2>/dev/null | grep -q 'libopus\.so\.0'          || _dsp_m="$_dsp_m opus"
+    ldconfig -p 2>/dev/null | grep -q 'libspeexdsp\.so\.1'      || _dsp_m="$_dsp_m speexdsp"
+    ldconfig -p 2>/dev/null | grep -qE 'libspandsp\.so\.(2|3)'  || _dsp_m="$_dsp_m spandsp"
+    if [ -z "$_dsp_m" ]; then
+        log "DSP libraries: all present"
+        exit 0
+    fi
+    log "installing DSP libraries:$_dsp_m"
+    _pk=""
+    if command -v dnf >/dev/null 2>&1; then
+        _pk="$_dsp_m"
+        # shellcheck disable=SC2086
+        timeout 300 dnf -y -q install $_pk >/dev/null 2>&1 \
+            || { log "WARNING: dnf could not install:$_pk (offline?)"; exit 1; }
+    elif command -v apt-get >/dev/null 2>&1; then
+        for _l in $_dsp_m; do
+            case "$_l" in
+                opus)     _cands="libopus0" ;;
+                speexdsp) _cands="libspeexdsp1" ;;
+                spandsp)  _cands="libspandsp2t64 libspandsp2 libspandsp3" ;;
+            esac
+            for _c in $_cands; do
+                if apt-cache show "$_c" >/dev/null 2>&1; then _pk="$_pk $_c"; break; fi
+            done
+        done
+        if [ -z "$_pk" ]; then
+            log "WARNING: DSP library packages not found in the apt cache (run apt-get update)"
+            exit 1
+        fi
+        # shellcheck disable=SC2086
+        DEBIAN_FRONTEND=noninteractive timeout 300 apt-get install -y -q $_pk >/dev/null 2>&1 \
+            || { log "WARNING: apt-get could not install:$_pk (offline? run apt-get update)"; exit 1; }
+    else
+        log "WARNING: no dnf / apt-get: install opus, spandsp, speexdsp by hand"
+        exit 1
+    fi
+    log "DSP libraries installed:$_pk"
+    exit 0
+fi
 
 # Nothing to do if mainsw does not exist
 if [ ! -d "$MAINSW" ]; then
@@ -882,13 +937,15 @@ if [ -x "$SYSTEMCTL_BIN" ]; then
     cat > "$REBOOT_SUDOERS" <<SUDOERS
 # Allow xcespserver to restart the xcesp stack, to reboot the host
 # (FileActionHandler::doReboot) and to apply configuration-derived host
-# settings (system activate -> xcesp-activate --config).
+# settings (system activate -> xcesp-activate --config) and to install the
+# VTRUNK DSP libraries (software-install -> xcesp-activate --dsp-libs).
 $XCESP_USER ALL=(root) NOPASSWD: $SYSTEMCTL_BIN restart xcesp, \\
                                   $SYSTEMCTL_BIN restart xcesp.service, \\
                                   $SYSTEMCTL_BIN restart xcespwdog, \\
                                   $SYSTEMCTL_BIN restart xcespwdog.service, \\
                                   $SYSTEMCTL_BIN reboot, \\
-                                  $BINDIR/xcesp-activate --config
+                                  $BINDIR/xcesp-activate --config, \\
+                                  $BINDIR/xcesp-activate --dsp-libs
 SUDOERS
     chmod 0440 "$REBOOT_SUDOERS"
     log "  $REBOOT_SUDOERS refreshed"
