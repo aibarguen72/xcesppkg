@@ -1,7 +1,16 @@
 # Changelog - xcesppkg
 
-## unreleased (fix/ikata-79-dsp-libs-sw-install)
+## 1.0.3
 
+- Bundles xcespserver 1.0.2, xcespcli 1.0.2, xcespproc 1.0.3, xcespwdog 1.0.2
+  (xcespconfig 1.0.2, evapplication 1.0.2, xcesp-on-rtr 1.0.2,
+  xcesp-on-pw 1.0.1, xcesp-on-xc 1.0.3, xcespweb 1.0.1): validation hooks
+  without a shell (ikata-agents#85), watchdog respawn count resets after a
+  stable run and logs the exit status (#86), mGRE underlay resolved to its
+  Linux device (#87), undecryptable secrets refused / never rendered (#88),
+  charon per-router file log (#89), CLI upgrade installs missing VTRUNK DSP
+  libraries (#79), tdmtest CAS stuck-line check (#75), async-over last
+  character (#82), VTRUNK TDM bearer CRC (#81), MODEM at-inject ATE0/ATE1.
 - xcesp-activate `--dsp-libs`: installs the missing VTRUNK DSP libraries
   (opus, speexdsp, spandsp; dnf, or apt-get with the install.sh package
   candidates), best effort with a 5 min timeout, and exits.  Run by
@@ -9,8 +18,6 @@
   which now also allows it.  The start-up check keeps the WARNING while a
   library is missing; still no package install at service start
   (ikata-agents#79).
-## unreleased (fix/ikata-86-respawn-reset-exit-status)
-
 - `cfg/xcespwdog.ini` and `docker/xcespwdog.ini`: every `[process.N]`
   sets `WDOG_RESPAWN_RESET_SEC = 60` (ikata-agents#86): the respawn count
   resets once the process has run stably for 60 s, so MAXCOUNT caps a
@@ -7793,7 +7800,6 @@ xcesp-dhclient-script as 0.1.97 (no DHCP-client-side changes here).
 
 - Bundles xcesp-on-rtr 0.0.92: fix stale charon socket files — charon.vici left after pkill caused next restart to run without VICI (EADDRINUSE on bind); cleanStaleSwanFiles() now removes them before start and after stop
 - Bundles xcespserver 0.0.30, xcespcli 0.0.51, xcespproc 0.0.79, xcespwdog 0.0.7 (unchanged)
-
 
 - Bundles xcesp-on-rtr 0.0.91: change `dpd-delay` to `ipsec-time` type; add to Check 1e validator
 - Bundles xcespcli 0.0.51: add `show ipsec` TAB/? completion (`sa` → `router <name>`)
