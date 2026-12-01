@@ -207,6 +207,23 @@
   interfaces, network bridges); preflight checks
   `net.netfilter.nf_conntrack_max`.
 
+## 1.0.4
+
+- Bundles xcespserver 1.0.2, xcespcli 1.0.2, xcespproc 1.0.4, xcespwdog 1.0.2
+  (xcespconfig 1.0.2, evapplication 1.0.2, xcesp-on-rtr 1.0.3,
+  xcesp-on-pw 1.0.2, xcesp-on-xc 1.0.3, xcespweb 1.0.1): routers come up
+  after a cold host boot in a container (stale `/run/netns/<router>` file
+  replaced, xNMS finding 1), and a tdm-pw whose endpoint cannot bind
+  `ipsource:2142` says so in its LLD reason (xNMS finding 3).
+- xcesp-activate: at the FIRST start of each version (marker
+  `/var/xcesp/.dsp-install-version`), when VTRUNK DSP libraries are missing,
+  starts `xcesp-activate --dsp-libs` once in the background (transient
+  systemd unit `xcesp-dsp-install` after network-online, `setsid` without
+  systemd), log `dsk/log/dsp-install.log`.  Covers the first CLI upgrade
+  from a release without #79, whose `software-install` runs in the old
+  xcespserver.  Later starts of the same version only warn; XCESP needs a
+  restart once the libraries are installed (ikata-agents#90).
+
 ## 1.0.3
 
 - Bundles xcespserver 1.0.2, xcespcli 1.0.2, xcespproc 1.0.3, xcespwdog 1.0.2
