@@ -174,6 +174,12 @@ applied. It commits but does **not** `save`. It cannot be wrapped in a
 timer-commit yet, and on stdout it prints only `OK`, or `ERROR:<reason>` on
 stderr.
 
+A commit that is applied but needs more prints `WARNING: <message>` lines
+on **stderr** after `OK`, with exit status 0 (*xcespserver/xcespcli
+1.1.1-dev6/-dev5*). Today the only case is a changed `server <id> /
+processes` list, which takes effect after `save` and `reboot light` (see
+`server/processes/restart-needed`, §2.2). The message text is not stable.
+
 **Planned (product, ISO too, delivery step 5):**
 
 *Note (found testing 1.1.1-dev2 over sshd):* the OpenSSH command-line
@@ -245,6 +251,7 @@ reads are stable:
 | Key | Value |
 |---|---|
 | `server/config/saved` | `true` \| `false`: running equals the startup file |
+| `server/processes/restart-needed` | `true` \| `false`: the running `server <id> / processes` list differs from the one the node started with; it runs only after `save` and `reboot light` (*xcespserver 1.1.1-dev6*) |
 | `server/commit-timer/remaining-s` | seconds left, empty when no timer is pending (*exists*) |
 | `server/detected/arch` | `x86_64` \| `arm64` |
 | `server/sw/main/release` | the running platform version, bare: `1.1.1-dev1`, `1.1.1` (the version token of `/var/xcesp/mainsw/VERSION`). Empty when XCESP does not run from an installed package (development tree). *Key exists from xcespserver 1.1.1-dev2*; read it with the one-key form once step 5 ships. |

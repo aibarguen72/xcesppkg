@@ -1,5 +1,11 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- swarm/XNMS-INTERFACE.md §2: commit warnings on stderr after `OK`
+  (exit 0) and status key `server/processes/restart-needed` (additions,
+  contract version unchanged).
+
 ## 1.1.1-dev9
 
 - Bundles xcespserver 1.1.1-dev5, xcespcli 1.1.1-dev4, xcespproc 1.1.1-dev2,
