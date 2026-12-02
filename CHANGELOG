@@ -1,7 +1,14 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.1.1-dev11
 
+- Bundles xcespserver 1.1.1-dev6, xcespcli 1.1.1-dev5, xcespproc 1.1.1-dev4,
+  xcespwdog 1.0.2, xcespweb 1.0.1 (xcespconfig 1.1.1-dev2, evapplication
+  1.0.2, xcesp-on-rtr 1.1.1-dev1, xcesp-on-pw 1.1.1-dev2, xcesp-on-xc
+  1.1.1-dev4).
+- Commercial 1.0.6 merged: VTRUNK trunk nonce seeded from getrandom, never
+  reused on `reset-trunk` (ikata-agents#94); modem bring-up failure log
+  rate-limited (ikata-agents#95).
 - xcesp-swarm: the mgmt network is created with `--disable-dns` (the
   device networks already were).  With aardvark-dns, `xcesp-swarm down` run
   by `xcesp-swarm@<swarm>.service` at host shutdown failed: netavark starts
