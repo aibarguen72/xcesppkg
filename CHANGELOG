@@ -1,7 +1,24 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.1.1-dev10
 
+- Bundles xcespserver 1.1.1-dev6, xcespcli 1.1.1-dev5, xcespproc 1.1.1-dev3,
+  xcespwdog 1.0.2, xcespweb 1.0.1 (xcespconfig 1.1.1-dev2, evapplication
+  1.0.2, xcesp-on-rtr 1.1.1-dev1, xcesp-on-pw 1.1.1-dev2, xcesp-on-xc
+  1.1.1-dev3).
+- xcespconfig 1.1.1-dev2: `acl-permit` / `acl-deny` values (AS-path regexes,
+  `;`-separated community lists) are accepted again; they were rejected at
+  commit since 1.1.1-dev1 (ikata-agents#85 hardening).
+- Commercial 1.0.5 merged: config removed by a commit leaves the running
+  FRR (frr-reload.py; `frr-pythontools` in the container and ISO), BGP
+  instance dampening and OSPF virtual links reach FRR, L2 EVPN under
+  bgp-vrf / bgp-view and OSPF summaries with no-advertise + tag rejected
+  at commit, no xcespproc crash on an ospf-interface without area, tdm-pw
+  bind-failure LLD reason, modem bring-up retry (#92), tdmtest reset (#91).
+- A commit that changes the `server <id> / processes` list prints a WARNING
+  (it runs after save + reboot light); new status key
+  `server/processes/restart-needed` (xcespserver 1.1.1-dev6, xcespcli
+  1.1.1-dev5).
 - swarm/XNMS-INTERFACE.md §2: commit warnings on stderr after `OK`
   (exit 0) and status key `server/processes/restart-needed` (additions,
   contract version unchanged).
