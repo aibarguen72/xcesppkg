@@ -271,11 +271,18 @@ ensure_networks() {
         sub=$("$ENGINE" network inspect -f '{{range .Subnets}}{{.Subnet}} {{end}}' "$NET_MGMT" 2>/dev/null | awk '{print $1}')
         [ "$sub" = "$(int2ip "$NET_INT")/$MGMT_PREFIX" ] \
             || warn "$NET_MGMT has subnet $sub, definition says $MGMT_SUBNET (destroy + up to change it)"
+        [ "$("$ENGINE" network inspect -f '{{.DNSEnabled}}' "$NET_MGMT" 2>/dev/null)" != "true" ] \
+            || warn "$NET_MGMT was created with DNS (before 1.1.1-dev11): 'down' at host shutdown can fail; destroy + up recreates it without"
     else
         remove_stale_bridges   # left by an earlier destroy: they would block the subnet
+        # --disable-dns: no aardvark-dns on the mgmt network (devices are
+        # reached by IP).  With it, removing a container from the network at
+        # host shutdown starts aardvark through a transient systemd scope,
+        # which systemd refuses once poweroff is queued, so
+        # `xcesp-swarm down` failed (netavark "remove aardvark entries").
         "$ENGINE" network create --driver bridge \
             --subnet "$MGMT_SUBNET" --gateway "$MGMT_GATEWAY" \
-            --interface-name "xs${SWARM_ID}m" \
+            --disable-dns --interface-name "xs${SWARM_ID}m" \
             --label "xcesp.swarm=$SWARM" --label xcesp.role=mgmt "$NET_MGMT" >/dev/null
         echo "network $NET_MGMT: $MGMT_SUBNET, gateway (host) $MGMT_GATEWAY, bridge xs${SWARM_ID}m"
     fi

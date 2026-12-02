@@ -1,5 +1,16 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- xcesp-swarm: the mgmt network is created with `--disable-dns` (the
+  device networks already were).  With aardvark-dns, `xcesp-swarm down` run
+  by `xcesp-swarm@<swarm>.service` at host shutdown failed: netavark starts
+  aardvark through a transient systemd scope to remove the entries, and
+  systemd refuses new units once poweroff is queued ("Transaction ... is
+  destructive").  Devices are reached by IP; outside names resolve with
+  the host's resolvers.  `up` warns when an existing mgmt network still has
+  DNS (destroy + up recreates it).  Found by xNMS on XNMS1 (dev10).
+
 ## 1.1.1-dev10
 
 - Bundles xcespserver 1.1.1-dev6, xcespcli 1.1.1-dev5, xcespproc 1.1.1-dev3,
