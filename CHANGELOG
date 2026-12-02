@@ -6,13 +6,6 @@
   (exit 0) and status key `server/processes/restart-needed` (additions,
   contract version unchanged).
 
-## unreleased (master)
-
-- `frr-pythontools` (FRR's `frr-reload.py`) added to the container image
-  and the ISO preseed: xcespproc (xcesp-on-rtr) loads only the delta into
-  FRR so config removed by a commit leaves the running FRR.  install.sh
-  warns when FRR is installed without `frr-reload.py`.
-
 ## 1.1.1-dev9
 
 - Bundles xcespserver 1.1.1-dev5, xcespcli 1.1.1-dev4, xcespproc 1.1.1-dev2,
@@ -213,6 +206,22 @@
   (per-device image + xcesp_version, ssh_port, SSH host key fingerprints,
   interfaces, network bridges); preflight checks
   `net.netfilter.nf_conntrack_max`.
+
+## 1.0.5
+
+- Bundles xcespserver 1.0.2, xcespcli 1.0.3, xcespproc 1.0.5, xcespwdog 1.0.2
+  (xcespconfig 1.0.2, evapplication 1.0.2, xcesp-on-rtr 1.0.4,
+  xcesp-on-pw 1.0.2, xcesp-on-xc 1.0.4, xcespweb 1.0.1): config removed by
+  a commit leaves the running FRR; BGP instance dampening and OSPF virtual
+  links reach FRR; L2 EVPN under bgp-vrf / bgp-view and OSPF summaries
+  with no-advertise + tag rejected at commit; no xcespproc crash on an
+  ospf-interface without area; tdmtest continuous `reset` restarts the
+  codec-analysis values (ikata-agents#91); a modem whose bring-up fails
+  logs the reason, retries and shows it in `show modem` (#92).
+- `frr-pythontools` (FRR's `frr-reload.py`) added to the container image
+  and the ISO preseed: xcespproc (xcesp-on-rtr) loads only the delta into
+  FRR so config removed by a commit leaves the running FRR.  install.sh
+  warns when FRR is installed without `frr-reload.py`.
 
 ## 1.0.4
 
