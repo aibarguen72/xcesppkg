@@ -260,6 +260,13 @@
   (per-device image + xcesp_version, ssh_port, SSH host key fingerprints,
   interfaces, network bridges); preflight checks
   `net.netfilter.nf_conntrack_max`.
+## 1.0.7
+
+- Bundles xcespserver 1.0.3, xcespcli 1.0.3, xcespproc 1.0.6, xcespwdog 1.0.2
+  (xcespconfig 1.0.2, evapplication 1.0.2, xcesp-on-rtr 1.0.4,
+  xcesp-on-pw 1.0.2, xcesp-on-xc 1.0.5, xcespweb 1.0.1): xcespserver
+  `genlic.py --from-code` makes license codes for a device from one of its
+  existing codes (no MAC needed); no runtime change.
 
 ## 1.0.6
 
