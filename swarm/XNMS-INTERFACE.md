@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.9, 2026-12-03; for xNMS review)
+# XCESP ↔ xNMS interface agreement (version 3.0, 2026-12-03; for xNMS review)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -84,6 +84,17 @@ contain `-` (max 24). `xcesp-swarm init` checks every argument before it
 writes a definition. Instance names refuse shell metacharacters
 (xcespconfig 1.1.1-dev1, ikata-agents#85; §2.1).
 
+**Changes in version 3.0** (owner decision 2026-12-03; built on `next`, xcesppkg
+1.1.1-dev13; **incompatible**): a merge file deletes with `delete`, exactly as
+interactive config mode: `delete <type> [<instance>]` (top level or inside the
+parent block) and `delete <attr>`. `no` only turns a boolean attribute off. A
+`no` line that would delete something (a node, a non-boolean attribute, a
+top-level line) is **refused** with `ERROR: <source>:<line>: '<line>' in <path>:
+'no' only turns a boolean attribute off; use 'delete ...' ...` and nothing is
+applied (exit 1). No transition period. `--replace-config` also refuses a
+top-level `delete` line (§2.1, §2.1.1). Key rotation: `delete public-key <old>`
+(§1).
+
 **Changes in version 2.9** (owner-approved 2026-12-03, xNMS request; built on
 `next`, xcesppkg 1.1.1-dev12): xNMS can reach a node's web interface (xcespweb)
 through SSH forwarding as user `xnms`, only to the web port in effect (§1.1).
@@ -135,7 +146,7 @@ Container plan (*planned*):
   *Delivered in 1.1.1-dev1:* `public-key <label>` / `key <line>` under
   `management aaa user`. Committed keys are installed at the next XCESP
   start or with `system activate` (show mode), like every AAA change. Key
-  rotation: commit the new label and `no public-key <old>`, then
+  rotation: commit the new label and `delete public-key <old>`, then
   `system activate`.
 * **Health.** `status`/`health` get an `SSH` column (TCP 22 on the mgmt IP)
   next to `CLI` (TCP 9900). A device counts as `up` when **both** answer.
@@ -225,7 +236,7 @@ including exit status 4 and the status keys of §2.2. Operator manual:
 ### 2.1 Changing config over SSH (the xNMS change sequence)
 
 **What `--merge-config` does today** (*exists*, checked in the 1.0.1
-code): xcespcli reads the running config, applies the `no …` lines, merges
+code): xcespcli reads the running config, applies the `delete …` lines (3.0; was `no …`), merges
 the file into it, and sends the result as **one commit**. xcespserver
 checks the whole new config before it changes anything (parse, schema,
 Python validation hooks, licence gates). If any check fails, the commit is
@@ -279,9 +290,31 @@ ERROR: <config-path>: <message>            schema or validation-hook error
 ERROR: <message>                           licence gate or apply failure
 ```
 
-`<source>` is `-` for stdin. Line numbers refer to the file as sent.
-Today a top-level `no …` line is removed before parsing, which shifts later
-line numbers. This is fixed in the same step. `<config-path>` is the
+`<source>` is `-` for stdin. Line numbers refer to the file as sent
+(a top-level `delete` line keeps its line).
+
+**Deletion lines (3.0, *xcespcli 1.1.1-dev6*).** Same rules as interactive
+config mode:
+
+| Line | Effect |
+|---|---|
+| `delete <type> [<instance>]` at column 0 | deletes that top-level node; absent: nothing to do |
+| `delete <type> [<instance>]` inside the parent block | deletes that child node and its subtree; absent: `ERROR: <source>:<line>: <path>: no such node in the running config` |
+| `delete <attr>` inside its block | removes the attribute (schema default, booleans too); absent: nothing to do; mandatory: refused |
+| `no <attr>` inside its block | boolean attribute only: sets it `false` |
+
+Deletions apply to the running config first, then the rest of the file is
+merged. A trailing `!` is accepted and ignored. A `no` line that would delete
+is refused, exit 1, nothing applied:
+```
+ERROR: <source>:<line>: 'no <words>' in <path>: 'no' only turns a boolean attribute off; use 'delete <words>' to remove the node|the attribute
+```
+`<path>` is the enclosing block (`router r1/vrf default`) or `(top level)`. The
+text `'no' only turns a boolean attribute off` is stable. Other refusals:
+`'delete <type> [inst]': '<type>' is not a top-level node; put the 'delete'
+line inside its parent block`, `a 'delete' line cannot open a block`,
+`'<word>' is not an attribute or child node of '<type>'`, `... is a mandatory
+attribute of '<type>' and cannot be removed`. `<config-path>` is the
 node path, node types and instance names joined with `/`, every level
 included, and may end with the attribute in error, for example
 `router/r1/vrf/default/interface/ge1/mtu` or
@@ -447,10 +480,10 @@ as written (attributes and children it leaves out are removed too, it is
 not a merge). The server checks the whole file first; a rejected file
 changes nothing. `--check`, `--timer-commit`, the `OK` / `ERROR:` lines and
 the exit statuses are those of §2, §2.1. Role 1 only (it replaces
-`management aaa`). A top-level `no <type> [inst]` line is refused (nested
+`management aaa`). A top-level `delete` or `no` line is refused (nested
 `no <attr>` lines such as `no shutdown` are config); an empty file is
 refused. Both refusals exit **1** ("rejected, nothing applied"), like a
-parse error: a top-level `no` line gives `ERROR: <source>:<line>: …`, an
+parse error: a top-level `delete`/`no` line gives `ERROR: <source>:<line>: …`, an
 empty file `ERROR: <source>: empty config refused …` (an unknown shape for
 §2.1: shown as a message). Exit 2 stays "usage or role" (§2): wrong option
 combinations, or a role other than 1. Over SSH:

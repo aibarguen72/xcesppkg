@@ -1,5 +1,19 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev13
+
+- Bundles xcespserver 1.1.1-dev7, xcespcli 1.1.1-dev6, xcespproc 1.1.1-dev4,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev1 (xcespconfig 1.1.1-dev2, evapplication
+  1.0.2, xcesp-on-rtr 1.1.1-dev1, xcesp-on-pw 1.1.1-dev2, xcesp-on-xc
+  1.1.1-dev4).
+- **Incompatible (merge files):** xcespcli 1.1.1-dev6 deletes with `delete`
+  only; `no` only turns a boolean off and a `no` that would delete is
+  refused with `<source>:<line>` and the `delete` hint.  Same rule in
+  interactive config mode.  XNMS-INTERFACE.md version 3.0 (§2.1 deletion
+  lines, `delete public-key <old>` for key rotation).
+- Commercial 1.0.7 merged (xcespserver 1.0.3 genlic.py `--from-code`,
+  xcesptest 1.0.8).
+
 ## 1.1.1-dev12
 
 - Bundles xcespserver 1.1.1-dev7, xcespcli 1.1.1-dev5, xcespproc 1.1.1-dev4,
