@@ -1,5 +1,24 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev12
+
+- Bundles xcespserver 1.1.1-dev7, xcespcli 1.1.1-dev5, xcespproc 1.1.1-dev4,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev1 (xcespconfig 1.1.1-dev2, evapplication
+  1.0.2, xcesp-on-rtr 1.1.1-dev1, xcesp-on-pw 1.1.1-dev2, xcesp-on-xc
+  1.1.1-dev4).
+- Web interface through xNMS (XNMS-INTERFACE 2.9, §1.1):
+  - xcesp-activate writes `/var/lib/xcesp/web-effective.state` at service
+    start (enabled, bind-address, port, forward-target of the xcespweb it
+    launched).
+  - The sshd drop-in gets a `Match User xnms` block before the Match Group
+    block: `AllowTcpForwarding local`, `PermitOpen <forward-target>`,
+    `PermitListen none`.  Written only while the web interface runs; it
+    follows the interface in effect (on every run; sshd reloaded when the
+    drop-in changes).
+  - xcespweb 1.1.1-dev1: `X-Forwarded-Prefix` proxy prefix; xcespserver
+    1.1.1-dev7: `server/web/*` status keys and the commit warning.
+- XNMS-INTERFACE.md version 2.9.
+
 ## 1.1.1-dev11
 
 - Bundles xcespserver 1.1.1-dev6, xcespcli 1.1.1-dev5, xcespproc 1.1.1-dev4,

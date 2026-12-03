@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 2.8, 2026-11-30; accepted by xNMS)
+# XCESP ↔ xNMS interface agreement (version 2.9, 2026-12-03; for xNMS review)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -84,6 +84,13 @@ contain `-` (max 24). `xcesp-swarm init` checks every argument before it
 writes a definition. Instance names refuse shell metacharacters
 (xcespconfig 1.1.1-dev1, ikata-agents#85; §2.1).
 
+**Changes in version 2.9** (owner-approved 2026-12-03, xNMS request; built on
+`next`, xcesppkg 1.1.1-dev12): xNMS can reach a node's web interface (xcespweb)
+through SSH forwarding as user `xnms`, only to the web port in effect (§1.1).
+xcespweb accepts a proxy prefix in `X-Forwarded-Prefix` (§1.1). New status
+keys `server/web/*` give the web interface in effect and whether a committed
+change waits for a reboot light (§2.2).
+
 ## 0. Baseline
 
 * **Release line.** xNMS targets XCESP **1.1.1 or later** (branch `next`).
@@ -132,6 +139,59 @@ Container plan (*planned*):
   `system activate`.
 * **Health.** `status`/`health` get an `SSH` column (TCP 22 on the mgmt IP)
   next to `CLI` (TCP 9900). A device counts as `up` when **both** answer.
+
+### 1.1 Web interface through SSH (2.9, *xcesppkg 1.1.1-dev12*)
+
+xNMS proxies a node's web interface for its users. The UI never has to
+listen on the network: it keeps `management web bind-address 127.0.0.1`
+(the default), and xNMS reaches it over its existing key login.
+
+* **SSH forwarding for user `xnms`.** `xcesp-activate` writes a
+  `Match User xnms` block into the sshd drop-in, before the
+  `Match Group xcespg1..4` block (sshd takes the first value of each
+  keyword):
+  `AllowTcpForwarding local`, `PermitOpen <forward-target>`,
+  `PermitListen none`. The account may open a `direct-tcpip` channel to the
+  web interface in effect and to nothing else. Every other account keeps
+  `AllowTcpForwarding no`. With the web interface disabled or not
+  installed, the block is not written, so `xnms` has no forwarding either.
+  The forced command (`xcesp-login`) is unchanged: forward with a
+  session-less connection (`ssh -N`, or a direct-tcpip channel without a
+  shell).
+* **Which port.** xcespweb reads its address and port only when it starts
+  (service start = reboot light). `xcesp-activate` records what that start
+  launched in `/var/lib/xcesp/web-effective.state` and builds `PermitOpen`
+  from it. It does that on every run (service start, `system activate`) and
+  reloads sshd when the drop-in changes. Channels already open stay up. A
+  committed change of `management web` (`enabled`, `bind-address`, `port`)
+  therefore moves the UI and the `PermitOpen` together, at the next
+  `save` + `reboot light`, never at the commit alone. The commit that makes
+  them differ prints a CLI WARNING (`management web changed: ...`; the text
+  is not stable). Read `server/web/forward-target` and
+  `server/web/restart-needed` (§2.2) instead of the committed config.
+* **forward-target** is `host:port` as `PermitOpen` has it: bind
+  `127.0.0.1` or `0.0.0.0` gives `127.0.0.1:<port>`, `::` or `::1` gives
+  `[::1]:<port>`, any other address gives that address. Connect the
+  `direct-tcpip` channel to exactly that host and port.
+* **Proxy prefix.** xNMS serves a node under
+  `https://<xnms>/devices/<id>/web/` and sends
+  `X-Forwarded-Prefix: /devices/<id>/web` (a trailing `/` is accepted).
+  xcespweb writes it into the page's `<base href>`, and every URL of the UI
+  (assets, `api/`, `api/stream`, the router, the `doc/` manual) is relative
+  to it; the manual's directory redirects keep it. Only a plain path is
+  accepted (segments of `A-Z a-z 0-9 . _ ~ -`, no `.` or `..` segment, at
+  most 256 characters); anything else is ignored, logged, and the UI is
+  served from `/`. *xcespweb 1.1.1-dev1.*
+* **Host and Origin.** POST routes (tdmtest actions) need the header
+  `X-XCESP-Web: 1` and, when the browser sends `Origin`, an origin equal to
+  `http://` or `https://` plus the request's `Host`. A proxy that keeps
+  both headers unchanged passes; `X-Forwarded-Host` is not read. Since
+  xcespweb then trusts the `Host` it receives on 127.0.0.1, the proxy must
+  be the only way to reach it.
+* **xNMS policy** (xNMS side, for reference): any xNMS user of the device's
+  tenant may open it; GET/HEAD only (no tdmtest actions); `/api/records`
+  blocked for everyone until xcespweb has a login. That login will be
+  designed together with xNMS.
 
 ## 2. One command over SSH, no banner (request 4)
 
@@ -252,6 +312,10 @@ reads are stable:
 |---|---|
 | `server/config/saved` | `true` \| `false`: running equals the startup file |
 | `server/processes/restart-needed` | `true` \| `false`: the running `server <id> / processes` list differs from the one the node started with; it runs only after `save` and `reboot light` (*xcespserver 1.1.1-dev6*) |
+| `server/web/enabled` | `true` \| `false`: the web interface launched at the last service start is running (*xcespserver 1.1.1-dev7*; the `server/web/*` keys below exist only on an installed node, where `xcesp-activate` wrote `web-effective.state`) |
+| `server/web/bind-address`, `server/web/port` | the address and port that start launched it with |
+| `server/web/forward-target` | `host:port` the `xnms` SSH forwarding may open (§1.1); empty when the web interface is not running |
+| `server/web/restart-needed` | `true` \| `false`: the committed `management web` differs from the interface in effect; it follows after `save` and `reboot light`. Always `false` without a `management web` block |
 | `server/commit-timer/remaining-s` | seconds left, empty when no timer is pending (*exists*) |
 | `server/detected/arch` | `x86_64` \| `arm64` |
 | `server/sw/main/release` | the running platform version, bare: `1.1.1-dev1`, `1.1.1` (the version token of `/var/xcesp/mainsw/VERSION`). Empty when XCESP does not run from an installed package (development tree). *Key exists from xcespserver 1.1.1-dev2*; read it with the one-key form once step 5 ships. |

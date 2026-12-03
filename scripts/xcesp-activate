@@ -1463,11 +1463,39 @@ if [ "$web_enabled" = "true" ] && [ -x "$VENV/bin/python" ] && \
         127.*|::1) log "  web interface enabled ($web_src): http://$web_addr:$web_port/ (SSH tunnel)" ;;
         *)         log "  web interface enabled ($web_src): http://$web_addr:$web_port/ — NO LOGIN, reachable from the network" ;;
     esac
+    web_running=true
 elif [ "$web_enabled" = "true" ]; then
     log "  web interface enabled but not installed in $VENV (see the install log)"
 else
     log "  web interface disabled ($web_src)"
 fi
+
+# 1.1.1: what this start launched is what is in effect until the next service
+# start (reboot light): xcespweb only reads its address and port at launch.
+# xcespserver shows it as server/web/* (and restart-needed when the committed
+# `management web` differs); the sshd rule for user xnms below forwards only
+# to forward-target.  Written at service start only, never by --config.
+web_fwd=""
+if [ "${web_running:-false}" = "true" ]; then
+    case "$web_addr" in
+        0.0.0.0) web_fwd="127.0.0.1:$web_port" ;;
+        ::|::1)  web_fwd="[::1]:$web_port" ;;
+        *:*)     web_fwd="[$web_addr]:$web_port" ;;
+        *)       web_fwd="$web_addr:$web_port" ;;
+    esac
+fi
+WEB_EFFECTIVE_FILE="$(dirname "$WEB_AAA_FILE")/web-effective.state"
+mkdir -p "$(dirname "$WEB_EFFECTIVE_FILE")"
+{
+    echo "# xcesp-activate: web interface in effect since the last service start"
+    echo "[web]"
+    echo "enabled = ${web_running:-false}"
+    echo "bind-address = $web_addr"
+    echo "port = $web_port"
+    echo "forward-target = $web_fwd"
+} > "$WEB_EFFECTIVE_FILE.tmp"
+chmod 0644 "$WEB_EFFECTIVE_FILE.tmp"
+mv -f "$WEB_EFFECTIVE_FILE.tmp" "$WEB_EFFECTIVE_FILE"
 
 chown "$XCESP_USER:$XCESP_GROUP" "$WDOG_PROC_FILE"
 chmod 0640 "$WDOG_PROC_FILE"
@@ -1706,6 +1734,28 @@ Match Group xcespg1,xcespg2,xcespg3,xcespg4
 # END xcesp
 SSHEOF
     )
+    # 1.1.1 (XNMS-INTERFACE §3.2): user xnms may open a direct-tcpip channel
+    # to the web interface in effect (web-effective.state, written at service
+    # start) and nowhere else.  sshd takes the first value of each keyword, so
+    # this block must come before the Match Group block.  Web disabled: no
+    # block, the group rule (AllowTcpForwarding no) applies.
+    xnms_fwd=$(awk -F' = ' '$1 == "forward-target" { print $2; exit }' \
+        "$(dirname "${MANAGED_USERS_FILE:-/var/lib/xcesp/managed-users.state}")/web-effective.state" 2>/dev/null || true)
+    case "$xnms_fwd" in
+        ''|*[!0-9A-Fa-f.:\[\]]*) xnms_fwd="" ;;
+    esac
+    if [ -n "$xnms_fwd" ]; then
+        xnms_block="# User xnms: SSH forwarding to the web interface only (xNMS proxy).
+Match User xnms
+    AllowTcpForwarding local
+    PermitOpen $xnms_fwd
+    PermitListen none
+    X11Forwarding no
+    PermitTunnel no
+"
+        desired_dropin="${desired_dropin/Match Group xcespg/${xnms_block}
+Match Group xcespg}"
+    fi
     current_dropin=""
     [ -f "$SSHD_DROPIN" ] && current_dropin=$(cat "$SSHD_DROPIN")
     if [ "$current_dropin" != "$desired_dropin" ]; then
