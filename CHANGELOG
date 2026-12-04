@@ -1,5 +1,16 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev14
+
+- Bundles xcespserver 1.1.1-dev7, xcespcli 1.1.1-dev6, xcespproc 1.1.1-dev5,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev1 (xcespconfig 1.1.1-dev2, evapplication
+  1.0.2, xcesp-on-rtr 1.1.1-dev2, xcesp-on-pw 1.1.1-dev2, xcesp-on-xc
+  1.1.1-dev4).
+- xcesp-on-rtr 1.1.1-dev2: FRR push diagnostics in xcesp.log (push reason,
+  frr.conf on the startup push, frr-reload removals and vtysh output at
+  INFO, secrets masked), to trace an OSPF virtual link once missing from
+  the running ospfd.  Logging only; no config or behaviour change.
+
 ## 1.1.1-dev13
 
 - Bundles xcespserver 1.1.1-dev7, xcespcli 1.1.1-dev6, xcespproc 1.1.1-dev4,
