@@ -17,6 +17,17 @@ FROM docker.io/library/debian:trixie
 ARG XCESPPKG_TARBALL
 ENV DEBIAN_FRONTEND=noninteractive
 
+# FRR from FRR's own Debian repository (10.7 series, as on the Fedora
+# hosts), not Debian's frr (trixie = 10.3), whose frr-reload.py rejects
+# --logfile: xcespproc's delta push then fails and removed configuration
+# stays in the running FRR until it restarts.  frrouting.gpg =
+# https://deb.frrouting.org/frr/keys.gpg, kept in the tree so the build
+# does not trust a key fetched at build time.
+COPY frrouting.gpg /usr/share/keyrings/frrouting.gpg
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && echo "deb [signed-by=/usr/share/keyrings/frrouting.gpg] https://deb.frrouting.org/frr trixie frr-10.7" \
+        > /etc/apt/sources.list.d/frr.list
+
 # Runtime packages: what install.sh would pull on a Debian host plus the
 # routing / service daemons XCESP drives.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -27,7 +38,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         isc-dhcp-client dnsmasq-base chrony hostapd wpasupplicant \
         libopus0 libspandsp2t64 libspeexdsp1 \
         tcpdump curl ca-certificates iputils-ping ethtool bridge-utils \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && dpkg-query -W -f='${Version}' frr | grep -q '^10\.7\.' \
+    || { echo "FRR is not 10.7.x (FRR repository not used?)" >&2; exit 1; }
 
 # systemctl stand-in first: install.sh and xcesp-activate call it.
 COPY systemctl /usr/bin/systemctl
