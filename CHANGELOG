@@ -1,5 +1,22 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev15
+
+- Bundles xcespserver 1.1.1-dev8, xcespcli 1.1.1-dev7, xcespproc 1.1.1-dev6,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev1 (xcespconfig 1.1.1-dev2, evapplication
+  1.0.2, xcesp-on-rtr 1.1.1-dev3, xcesp-on-pw 1.1.1-dev2, xcesp-on-xc
+  1.1.1-dev4).
+- New in 1.1: output filters for show commands (`| include`, `| exclude`,
+  `| count`); commit history (last 50 committed configurations, persistent,
+  user and source per entry) with `show commit history`, `show commit <N>
+  [diff]` and config-mode `rollback <N>` (loads entry N as the candidate).
+- Forward merge of 1.0.8: DMVPN NHRP neighbour audit, FRR delta push
+  without `--logfile`, IPsec `keyingtries` (ikata-agents#97), CLI
+  disconnect cleanup and stray-frame handling (ikata-agents#98); container
+  image and Debian ISO install FRR 10.7 from FRR's Debian repository
+  (takes effect with the next container / ISO build; this release is the
+  x86_64 tarball only).
+
 ## 1.1.1-dev14
 
 - Bundles xcespserver 1.1.1-dev7, xcespcli 1.1.1-dev6, xcespproc 1.1.1-dev5,
