@@ -45,7 +45,7 @@ mkdir -p "$WORK/w/xcesp" "$WORK/w/isolinux" "$WORK/w/grub"
 find "$WORK/w" -type f -delete
 cp "$IN_ISO" "$WORK/w/in.iso"
 cp "$ISO_DIR/preseed.cfg" "$ISO_DIR/late.sh" "$ISO_DIR/xcesp-setup" \
-   "$ISO_DIR/xcesp-firstlogin.sh" "$WORK/w/xcesp/"
+   "$ISO_DIR/xcesp-firstlogin.sh" "$ISO_DIR/../container/frrouting.gpg" "$WORK/w/xcesp/"
 cp "$TGZ" "$WORK/w/xcesp/"
 head -1 "$TGZ" >/dev/null
 
