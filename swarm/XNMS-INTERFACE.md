@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.0.1, 2026-12-08; for xNMS review)
+# XCESP ↔ xNMS interface agreement (version 4.1, 2026-12-08; for xNMS review)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -122,6 +122,14 @@ HTTP/1.0 with `Content-Length` works; request bodies are limited to 1 MiB
 `management web login false` means for sandbox nodes; how an absent
 `server/web/*` key reads, and the exit status of a failed status read
 (xcespcli 1.1.1-dev8) (§1.1, §2.2).
+
+**Changes in version 4.1** (xNMS request of 2026-12-08, owner-approved;
+built on `next`, xcespcli 1.1.1-dev8, ships in the xcesppkg pre-release
+after 1.1.1-dev16): commands that ask "Continue? [y/N]" take a trailing
+`force` that skips the question, so `ssh node -- -c "reboot light force"`
+works without a terminal. A question that is not answered `y` / `yes`
+(also no input) prints `cancelled` and exits **1** (was 0); an unknown
+extra word exits 2 (§2).
 
 ## 0. Baseline
 
@@ -315,6 +323,22 @@ including exit status 4 and the status keys of §2.2. Operator manual:
   | 3 | No connection to xcespserver |
   | 4 | `confirm` with no timer-commit pending (*planned*, version 3, §9 point 2) |
 
+* **Commands that ask for confirmation (4.1).** `reboot [light]`,
+  `software-install`, `erase-startup-config`,
+  `copy config <src> startup-config` and `clear ssh known-hosts` ask
+  `... Continue? [y/N]` on stdout and read the answer from stdin. Add the
+  trailing keyword **`force`** to skip the question:
+  `-c "reboot light force"`, `-c "software-install force"`,
+  `-c "copy config <file> startup-config force"`. Without `force`, any
+  answer but `y` / `yes`, and end of input (`ssh` without a terminal),
+  prints `cancelled` and exits **1**: nothing ran. Any other extra word is
+  a usage error (exit 2). `reboot light force` returns when xcespserver
+  has started the service restart (`XCESP service restart initiated`);
+  the SSH session and xcespserver go down a moment later, so wait for the
+  node to answer `-c` again before the next command. *xcespcli 1.1.1-dev8
+  (the xcesppkg pre-release after 1.1.1-dev16). Earlier releases: no
+  `force` (`reboot light force` there asks, and is cancelled), and a
+  cancelled question exits 0 with `cancelled` on stdout.*
 * **Config over SSH.** `ssh node -- --merge-config -` (the file on stdin) and
   later `--replace-config -` follow the same pattern.
 
