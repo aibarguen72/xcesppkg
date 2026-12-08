@@ -1445,6 +1445,16 @@ fi
 case "$web_port" in ''|*[!0-9]*) web_port=8081 ;; esac
 web_opts=""
 [ "$web_records" = "false" ] && web_opts="--no-records"
+# 1.1.1: web login with the `management aaa` local users, read from the file
+# xcespserver rewrites on every commit (xcespweb runs as $XCESP_USER, the
+# file's owner).  An xcespweb without login (1.0.x wheel left behind by a
+# failed update) does not know --users-file: start it as before.
+web_users=$(read_ini SERVER MANAGED_USERS_FILE /var/lib/xcesp/managed-users.state)
+web_login=false
+if [ -x "$VENV/bin/python" ] && "$VENV/bin/python" -c 'import xcespweb.auth' 2>/dev/null; then
+    web_login=true
+    web_opts="$web_opts --users-file $web_users"
+fi
 if [ "$web_enabled" = "true" ] && [ -x "$VENV/bin/python" ] && \
    "$VENV/bin/python" -c 'import xcespweb' 2>/dev/null; then
     web_doc=""
@@ -1459,9 +1469,14 @@ if [ "$web_enabled" = "true" ] && [ -x "$VENV/bin/python" ] && \
         echo "WDOG_RESPAWN            = true"
         echo "WDOG_RESPAWN_MAXCOUNT   = 3"
     } >> "$WDOG_PROC_FILE"
+    if [ "$web_login" = "true" ]; then
+        web_note="login with the management aaa users ($web_users)"
+    else
+        web_note="NO LOGIN (xcespweb without login support)"
+    fi
     case "$web_addr" in
-        127.*|::1) log "  web interface enabled ($web_src): http://$web_addr:$web_port/ (SSH tunnel)" ;;
-        *)         log "  web interface enabled ($web_src): http://$web_addr:$web_port/ — NO LOGIN, reachable from the network" ;;
+        127.*|::1) log "  web interface enabled ($web_src): http://$web_addr:$web_port/ (SSH tunnel), $web_note" ;;
+        *)         log "  web interface enabled ($web_src): http://$web_addr:$web_port/, reachable from the network, $web_note" ;;
     esac
     web_running=true
 elif [ "$web_enabled" = "true" ]; then
