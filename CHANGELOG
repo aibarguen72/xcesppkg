@@ -8,6 +8,19 @@
   local users log in to the web interface.  An xcespweb without login
   support (no `xcespweb.auth`) is started as before; the start log says
   which ("login with the management aaa users" / "NO LOGIN").
+- xcesp-activate: `management web` login / https / certificate /
+  session-timeout (xcespserver 1.1.1-dev9).  `login false` / `https false`
+  are refused (forced on) unless bind-address is loopback.  HTTPS: the
+  cert store certificate (`dsk/cert/dev/<name>.pem` + `dsk/cert/key/
+  <name>.key`), else a self-signed one in /var/lib/xcesp/web/
+  (EC P-256, 825 days, SAN = host name, localhost, 127.0.0.1, ::1 and the
+  bind address or every global address for 0.0.0.0; key 0640 root:xcesp),
+  made again when missing, within 30 days of expiry or when the SAN set
+  changes.  xcespweb gets `--tls-cert/--tls-key`, `--session-timeout` or
+  `--no-login`; web-effective.state records login, https, certificate,
+  certificate-fingerprint, certificate-expiry, session-timeout (shown as
+  server/web/* by xcespserver).  The start log prints the https:// URL and
+  the SHA-256 fingerprint.
 
 ## 1.1.1-dev15
 

@@ -1419,12 +1419,21 @@ web_cfg_get() {   # $1 key, $2 default — [web] section of aaa-config.state
     if [ -z "$v" ]; then printf '%s' "$2"; else printf '%s' "$v"; fi
 }
 web_records=true
+# 1.1.1 defaults (also for the root-edited [WEB] section): login + HTTPS.
+web_login_cfg=true
+web_https=true
+web_cert=""
+web_timeout=15
 if [ "$(web_cfg_get present false)" = "true" ]; then
     web_src="management web"
     web_enabled=$(web_cfg_get enabled false)
     web_addr=$(web_cfg_get bind-address 127.0.0.1)
     web_port=$(web_cfg_get port 8081)
     web_records=$(web_cfg_get records true)
+    web_login_cfg=$(web_cfg_get login true)
+    web_https=$(web_cfg_get https true)
+    web_cert=$(web_cfg_get certificate "")
+    web_timeout=$(web_cfg_get session-timeout 15)
     # The address lands on the process command line: IP literals only.
     case "$web_addr" in
         ''|*[!0-9a-fA-F.:]*)
@@ -1449,11 +1458,105 @@ web_opts=""
 # xcespserver rewrites on every commit (xcespweb runs as $XCESP_USER, the
 # file's owner).  An xcespweb without login (1.0.x wheel left behind by a
 # failed update) does not know --users-file: start it as before.
+web_loopback=false
+case "$web_addr" in 127.*|::1) web_loopback=true ;; esac
+case "$web_timeout" in ''|*[!0-9]*) web_timeout=15 ;; esac
+[ "$web_timeout" -gt 1440 ] && web_timeout=1440
+# login / https false: only on loopback (web.validate.py refuses the commit;
+# this covers a hand-edited state file).
+if [ "$web_login_cfg" = "false" ] && [ "$web_loopback" != "true" ]; then
+    log "  WARNING: management web login false refused with bind-address $web_addr — login on"
+    web_login_cfg=true
+fi
+if [ "$web_https" = "false" ] && [ "$web_loopback" != "true" ]; then
+    log "  WARNING: management web https false refused with bind-address $web_addr — https on"
+    web_https=true
+fi
 web_users=$(read_ini SERVER MANAGED_USERS_FILE /var/lib/xcesp/managed-users.state)
 web_login=false
 if [ -x "$VENV/bin/python" ] && "$VENV/bin/python" -c 'import xcespweb.auth' 2>/dev/null; then
-    web_login=true
-    web_opts="$web_opts --users-file $web_users"
+    if [ "$web_login_cfg" = "true" ]; then
+        web_login=true
+        web_opts="$web_opts --users-file $web_users --session-timeout $web_timeout"
+    else
+        web_opts="$web_opts --no-login"
+    fi
+fi
+
+# 1.1.1 HTTPS: `management web certificate <name>` from the cert store, else
+# a self-signed certificate made here (EC P-256, 825 days, SAN = host name,
+# localhost, 127.0.0.1, ::1 and the bind address — every global host address
+# for 0.0.0.0 / ::).  Made again when missing, within 30 days of expiry or
+# when the SAN set changes.  Key 0640 root:xcesp (xcespweb runs as xcesp).
+WEB_TLS_DIR="$(dirname "$WEB_AAA_FILE")/web"
+web_tls_cert=""
+web_tls_key=""
+web_fp=""
+web_expiry=""
+web_cert_eff=""
+web_tls_ok=false
+if [ -x "$VENV/bin/python" ] && "$VENV/bin/python" -c 'import xcespweb.tls' 2>/dev/null; then
+    web_tls_ok=true
+fi
+if [ "$web_enabled" = "true" ] && [ "$web_https" = "true" ] && [ "$web_tls_ok" = "true" ]; then
+    if [ -n "$web_cert" ]; then
+        case "$web_cert" in
+            *[!A-Za-z0-9_-]*) log "  WARNING: management web certificate '$web_cert' is not a cert store name — self-signed instead"
+                              web_cert="" ;;
+        esac
+    fi
+    if [ -n "$web_cert" ]; then
+        c="$XCESP_BASE/dsk/cert/dev/$web_cert.pem"
+        k="$XCESP_BASE/dsk/cert/key/$web_cert.key"
+        if [ -r "$c" ] && [ -r "$k" ]; then
+            web_tls_cert=$c; web_tls_key=$k; web_cert_eff=$web_cert
+        else
+            log "  WARNING: management web certificate $web_cert: $c or $k missing — self-signed instead"
+        fi
+    fi
+    if [ -z "$web_tls_cert" ]; then
+        web_host=$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname)
+        web_san="DNS:localhost,IP:127.0.0.1,IP:::1"
+        case "$web_host" in
+            ''|*[!A-Za-z0-9.-]*) ;;
+            *) web_san="DNS:$web_host,$web_san" ;;
+        esac
+        case "$web_addr" in
+            0.0.0.0|::)
+                for a in $(ip -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | sort -u); do
+                    web_san="$web_san,IP:$a"
+                done ;;
+            127.0.0.1|::1) ;;
+            *) web_san="$web_san,IP:$web_addr" ;;
+        esac
+        c="$WEB_TLS_DIR/self-signed.pem"
+        k="$WEB_TLS_DIR/self-signed.key"
+        install -d -o root -g "$XCESP_GROUP" -m 0750 "$WEB_TLS_DIR"
+        if [ ! -s "$c" ] || [ ! -s "$k" ] || \
+           ! openssl x509 -in "$c" -noout -checkend 2592000 >/dev/null 2>&1 || \
+           [ "$(cat "$WEB_TLS_DIR/self-signed.san" 2>/dev/null)" != "$web_san" ]; then
+            if openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+                   -days 825 -subj "/CN=${web_host:-xcesp}" -addext "subjectAltName=$web_san" \
+                   -keyout "$k.tmp" -out "$c.tmp" >/dev/null 2>&1; then
+                chown root:"$XCESP_GROUP" "$k.tmp" "$c.tmp"
+                chmod 0640 "$k.tmp"; chmod 0644 "$c.tmp"
+                mv -f "$k.tmp" "$k"; mv -f "$c.tmp" "$c"
+                echo "$web_san" > "$WEB_TLS_DIR/self-signed.san"
+                log "  web interface: new self-signed certificate ($web_san)"
+            else
+                rm -f "$k.tmp" "$c.tmp"
+                log "  WARNING: web interface: openssl could not make a self-signed certificate"
+            fi
+        fi
+        if [ -s "$c" ] && [ -s "$k" ]; then
+            web_tls_cert=$c; web_tls_key=$k
+        fi
+    fi
+    if [ -n "$web_tls_cert" ]; then
+        web_opts="$web_opts --tls-cert $web_tls_cert --tls-key $web_tls_key"
+        web_fp=$(openssl x509 -in "$web_tls_cert" -noout -fingerprint -sha256 2>/dev/null | sed 's/^[^=]*=//')
+        web_expiry=$(openssl x509 -in "$web_tls_cert" -noout -enddate 2>/dev/null | sed 's/^notAfter=//')
+    fi
 fi
 if [ "$web_enabled" = "true" ] && [ -x "$VENV/bin/python" ] && \
    "$VENV/bin/python" -c 'import xcespweb' 2>/dev/null; then
@@ -1472,11 +1575,18 @@ if [ "$web_enabled" = "true" ] && [ -x "$VENV/bin/python" ] && \
     if [ "$web_login" = "true" ]; then
         web_note="login with the management aaa users ($web_users)"
     else
-        web_note="NO LOGIN (xcespweb without login support)"
+        web_note="NO LOGIN"
+    fi
+    web_scheme=http
+    if [ -n "$web_tls_cert" ]; then
+        web_scheme=https
+        web_note="$web_note, certificate ${web_cert_eff:-self-signed} SHA-256 $web_fp"
+    elif [ "$web_https" = "true" ]; then
+        web_note="$web_note, PLAIN HTTP (no certificate or xcespweb without HTTPS)"
     fi
     case "$web_addr" in
-        127.*|::1) log "  web interface enabled ($web_src): http://$web_addr:$web_port/ (SSH tunnel), $web_note" ;;
-        *)         log "  web interface enabled ($web_src): http://$web_addr:$web_port/, reachable from the network, $web_note" ;;
+        127.*|::1) log "  web interface enabled ($web_src): $web_scheme://$web_addr:$web_port/ (SSH tunnel), $web_note" ;;
+        *)         log "  web interface enabled ($web_src): $web_scheme://$web_addr:$web_port/, reachable from the network, $web_note" ;;
     esac
     web_running=true
 elif [ "$web_enabled" = "true" ]; then
@@ -1508,6 +1618,14 @@ mkdir -p "$(dirname "$WEB_EFFECTIVE_FILE")"
     echo "bind-address = $web_addr"
     echo "port = $web_port"
     echo "forward-target = $web_fwd"
+    if [ "${web_running:-false}" = "true" ]; then
+        echo "login = $web_login"
+        if [ -n "$web_tls_cert" ]; then echo "https = true"; else echo "https = false"; fi
+        echo "certificate = $web_cert_eff"
+        echo "certificate-fingerprint = $web_fp"
+        echo "certificate-expiry = $web_expiry"
+        echo "session-timeout = $web_timeout"
+    fi
 } > "$WEB_EFFECTIVE_FILE.tmp"
 chmod 0644 "$WEB_EFFECTIVE_FILE.tmp"
 mv -f "$WEB_EFFECTIVE_FILE.tmp" "$WEB_EFFECTIVE_FILE"
