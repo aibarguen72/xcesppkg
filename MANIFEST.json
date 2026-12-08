@@ -1,7 +1,7 @@
 {
-  "version": "1.0.8",
-  "x86_64": "xcespkg-1.0.8.tar.gz",
+  "version": "1.0.9",
+  "x86_64": "xcespkg-1.0.9.tar.gz",
   "sha256": {
-    "x86_64": "de9d9822a50e607ddb98add8131f8070bd7f14f3be98e3742683054e33cff37c"
+    "x86_64": "c5e8f168abaf38184fd0c37885c08f8f90dcb3aefc596b929f712a9f176092f6"
   }
 }
