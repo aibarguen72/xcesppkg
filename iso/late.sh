@@ -26,6 +26,14 @@ in-target sh -c 'cd /root/xcesp-install && tar xzf xcespkg-debian-*.tar.gz && \
     cd xcespkg-debian-* && XCESP_NO_PKG_INSTALL=1 ./install.sh' >> "$LOG" 2>&1
 echo "install.sh exit $?" >> "$LOG"
 
+# Security updates: left out of the install (preseed services-select), added
+# here so the installed system receives them with apt.
+if ! grep -qs 'debian-security' /target/etc/apt/sources.list; then
+    printf '\n# Security updates (added by the XCESP installer)\ndeb http://security.debian.org/debian-security trixie-security main non-free-firmware\n' \
+        >> /target/etc/apt/sources.list
+    echo "security source added to /etc/apt/sources.list" >> "$LOG"
+fi
+
 in-target systemctl enable xcesp.service >> "$LOG" 2>&1
 in-target chage -d 0 xcespadmin >> "$LOG" 2>&1
 mkdir -p /target/var/lib/xcesp
