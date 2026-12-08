@@ -1,5 +1,15 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- container: a seeded `management web` with `enabled` now starts the web
+  interface at the instance's first start.  xcesp-activate runs before
+  xcespserver has written aaa-config.state, so the first start fell back to
+  `[WEB]` (disabled) and the web needed one `reboot light` (xNMS finding on
+  1.1.1-dev16).  The entrypoint's first-start step now restarts the stack
+  once, as `reboot light` does, when the seed enables the web interface and
+  it was not launched.  Host installs unchanged.
+
 ## 1.1.1-dev16
 
 - Bundles xcespserver 1.1.1-dev9, xcespcli 1.1.1-dev7, xcespproc 1.1.1-dev7

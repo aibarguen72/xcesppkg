@@ -64,5 +64,10 @@ system-mac to license.
   (`remove` + `start` with the same state directory).  `copy sw` /
   `software-install` inside a container do not survive a re-creation.
 * snmpd runs inside the instance when `management snmp` is enabled.
+* First start with a seeded configuration: users, SSH keys and AAA from
+  the seed are applied as soon as XCESP has read it.  A seeded
+  `management web` with `enabled` makes the instance restart its XCESP
+  stack once, a few seconds after the first start, so the web interface
+  runs with the seeded settings.
 * Debian 13 differences from the Fedora package: no NETCONF (sysrepo is
   not packaged on Debian 13); strongSwan 6.0.

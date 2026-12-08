@@ -126,6 +126,13 @@ trap on_term TERM INT
 # does, so seeded users and SSH keys work from the first start.
 first_activate=0
 [ -f /var/lib/xcesp/managed-users.state ] || first_activate=1
+state_get() {   # $1 file, $2 section, $3 key — "key = value" state files
+    awk -v sect="[$2]" -v key="$3" '
+        $0 == sect { in_s = 1; next }
+        /^\[/      { in_s = 0 }
+        in_s && index($0, key " = ") == 1 { sub(/^[^=]+= */, ""); print; exit }
+    ' "$1" 2>/dev/null
+}
 rc=0
 while [ "$stopping" = 0 ]; do
     rm -f "$RUN/restart"
@@ -150,6 +157,16 @@ while [ "$stopping" = 0 ]; do
                     sleep 1
                     /usr/bin/xcesp-activate --config >/dev/null 2>&1 \
                         && log "first start: users, SSH keys and AAA applied (xcesp-activate --config)"
+                    # A seeded `management web` with `enabled` reaches
+                    # xcesp-activate only now (aaa-config.state): the web
+                    # process slot is read at service start, so restart the
+                    # stack once, as `reboot light` does.
+                    if [ "$(state_get /var/lib/xcesp/aaa-config.state web present)" = true ] && \
+                       [ "$(state_get /var/lib/xcesp/aaa-config.state web enabled)" = true ] && \
+                       [ "$(state_get /var/lib/xcesp/web-effective.state web enabled)" != true ]; then
+                        log "first start: seeded management web enabled — restarting the XCESP stack once"
+                        /usr/bin/systemctl restart xcesp
+                    fi
                     exit 0
                 fi
                 sleep 0.5
