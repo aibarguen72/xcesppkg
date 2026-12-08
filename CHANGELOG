@@ -1,7 +1,15 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.1.1-dev17
 
+- Bundles xcespserver 1.1.1-dev9, xcespcli 1.1.1-dev8, xcespproc 1.1.1-dev7
+  (xcesp-on-rtr 1.1.1-dev4), xcespwdog 1.0.2, xcespweb 1.1.1-dev2: xcespcli
+  `force` keyword for the commands that ask "Continue? [y/N]" (`reboot
+  [light] force`, `software-install force`, `erase-startup-config force`,
+  `copy config <f> startup-config force`, `clear ssh known-hosts force`),
+  a cancelled question exits 1 (was 0), a failed one-key status read exits
+  1 (was 0).  XNMS-INTERFACE 4.0 / 4.0.1 / 4.1 (web HTTPS + login through
+  the xNMS proxy, `force`).  x86_64 only.
 - container: a seeded `management web` with `enabled` now starts the web
   interface at the instance's first start.  xcesp-activate runs before
   xcespserver has written aaa-config.state, so the first start fell back to
