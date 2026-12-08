@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.0, 2026-12-08; for xNMS review)
+# XCESP ↔ xNMS interface agreement (version 4.0.1, 2026-12-08; for xNMS review)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -114,6 +114,13 @@ actions, no recordings). New status keys `server/web/{https,login,
 certificate,certificate-fingerprint,certificate-expiry,session-timeout}`
 (§2.2). Proxy rules and limits in §1.1. Images `xcesp:1.1.1-dev15` and
 earlier keep plain HTTP without login.
+
+**Changes in version 4.0.1** (answers to the xNMS review of 4.0, text only):
+the forwarded headers include `Content-Length` and the GET request headers;
+HTTP/1.0 with `Content-Length` works; request bodies are limited to 1 MiB
+(`413`); `xcesp_session` is the only cookie xcespweb reads or sets; what
+`management web login false` means for sandbox nodes; how an absent
+`server/web/*` key reads (§1.1, §2.2).
 
 ## 0. Baseline
 
@@ -238,8 +245,17 @@ listen on the network: it keeps `management web bind-address 127.0.0.1`
   `api/login`, `api/logout` and the tdmtest actions
   (`api/tdm/<domain>/services/<name>/tdmtest/<verb>`) if xNMS allows them.
   Headers, unchanged: `Host`, `Origin`, `Cookie`, `Set-Cookie`,
-  `X-XCESP-Web`, `Content-Type`, `Retry-After`, plus `X-Forwarded-Prefix`.
-  Streaming (`api/stream`, server-sent events) must not be buffered.
+  `X-XCESP-Web`, `Content-Type`, `Content-Length`, `Retry-After`, plus
+  `X-Forwarded-Prefix`; the usual GET request headers (`Accept`,
+  `If-None-Match`, `If-Modified-Since`, ...) are harmless. HTTP/1.0 with
+  `Content-Length` is accepted (no chunked body needed). Request bodies
+  are limited to 1 MiB (`413`): the login body is a small JSON object
+  (`{"user": ..., "password": ...}`, user at most 64 characters, password
+  at most 256), tdmtest actions have no body. Streaming (`api/stream`,
+  server-sent events) must not be buffered.
+* **Cookies.** `xcesp_session` is the only cookie xcespweb reads, sets or
+  deletes (logout sends it expired, same `Path`). A proxy may forward only
+  that cookie and drop every other `Cookie` value and `Set-Cookie`.
 * **Host and Origin.** POST routes (login, logout, tdmtest actions) need
   the header `X-XCESP-Web: 1` and, when the browser sends `Origin`, an
   origin equal to `http://` or `https://` plus the request's `Host`. A
@@ -258,6 +274,14 @@ listen on the network: it keeps `management web bind-address 127.0.0.1`
   record `from 127.0.0.1`. xNMS keeps its own audit of who opened which
   device. A trusted client address from the proxy is a possible later
   addition, not part of 4.0.
+* **Without login** (`management web login false`, only with a loopback
+  bind-address, e.g. sandbox nodes whose seed has placeholder passwords):
+  no session is needed, every request has role 1 (all pages, tdmtest
+  actions, recordings unless `records false`), `api/login` answers `404`,
+  `api/me` answers `{"login": false, ...}` and the UI shows no user.
+  `server/web/login` reads `false`. HTTPS stays as configured. Access
+  control is then entirely on the xNMS side. The change takes effect at
+  the next service start (it is read by `xcesp-activate`).
 * **xNMS policy** (xNMS side, for reference): any xNMS user of the device's
   tenant may open it and then needs a login on that node. Whether xNMS
   forwards the tdmtest POST routes is xNMS's choice; recordings are
@@ -415,6 +439,13 @@ reads are stable:
 | `server/web/certificate` | the cert store name in use; empty = self-signed |
 | `server/web/certificate-expiry` | expiry date of that certificate, for people (`Mar 12 09:51:25 2029 GMT`); the format is not stable |
 | `server/web/session-timeout` | idle minutes before a web session ends; `0` = none |
+
+A key that does not exist on the node (an older release, or the
+`server/web/*` keys while the web interface does not run) exits with
+status 1 and `ERROR: <key>: unknown status key` on stderr. No connection to
+xcespserver exits with status 3 (§2). To tell an older node from a node
+without a running web interface, read `server/sw/main/release` and
+`server/web/enabled`.
 | `server/commit-timer/remaining-s` | seconds left, empty when no timer is pending (*exists*) |
 | `server/detected/arch` | `x86_64` \| `arm64` |
 | `server/sw/main/release` | the running platform version, bare: `1.1.1-dev1`, `1.1.1` (the version token of `/var/xcesp/mainsw/VERSION`). Empty when XCESP does not run from an installed package (development tree). *Key exists from xcespserver 1.1.1-dev2*; read it with the one-key form once step 5 ships. |
