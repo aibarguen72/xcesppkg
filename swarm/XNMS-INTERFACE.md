@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 3.0, 2026-12-03; for xNMS review)
+# XCESP ↔ xNMS interface agreement (version 4.0, 2026-12-08; for xNMS review)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -102,6 +102,19 @@ xcespweb accepts a proxy prefix in `X-Forwarded-Prefix` (§1.1). New status
 keys `server/web/*` give the web interface in effect and whether a committed
 change waits for a reboot light (§2.2).
 
+**Changes in version 4.0** (owner decision 2026-12-08; built on `next`, xcesppkg
+1.1.1-dev16; **incompatible for the web proxy**): the web interface serves
+**HTTPS** and requires a **login** with a node's `management aaa` user. The
+xNMS proxy speaks TLS to the forward target and checks the node's
+certificate against the new status key `server/web/certificate-fingerprint`.
+The xNMS user logs in through the proxy on the node's own login page
+(option 1 of the owner's choice); the proxy passes the session cookie
+through. The node's role decides what the user may do (role 4: no tdmtest
+actions, no recordings). New status keys `server/web/{https,login,
+certificate,certificate-fingerprint,certificate-expiry,session-timeout}`
+(§2.2). Proxy rules and limits in §1.1. Images `xcesp:1.1.1-dev15` and
+earlier keep plain HTTP without login.
+
 ## 0. Baseline
 
 * **Release line.** xNMS targets XCESP **1.1.1 or later** (branch `next`).
@@ -151,7 +164,7 @@ Container plan (*planned*):
 * **Health.** `status`/`health` get an `SSH` column (TCP 22 on the mgmt IP)
   next to `CLI` (TCP 9900). A device counts as `up` when **both** answer.
 
-### 1.1 Web interface through SSH (2.9, *xcesppkg 1.1.1-dev12*)
+### 1.1 Web interface through SSH (2.9, *xcesppkg 1.1.1-dev12*; HTTPS + login 4.0, *xcesppkg 1.1.1-dev16*)
 
 xNMS proxies a node's web interface for its users. The UI never has to
 listen on the network: it keeps `management web bind-address 127.0.0.1`
@@ -193,16 +206,63 @@ listen on the network: it keeps `management web bind-address 127.0.0.1`
   accepted (segments of `A-Z a-z 0-9 . _ ~ -`, no `.` or `..` segment, at
   most 256 characters); anything else is ignored, logged, and the UI is
   served from `/`. *xcespweb 1.1.1-dev1.*
-* **Host and Origin.** POST routes (tdmtest actions) need the header
-  `X-XCESP-Web: 1` and, when the browser sends `Origin`, an origin equal to
-  `http://` or `https://` plus the request's `Host`. A proxy that keeps
-  both headers unchanged passes; `X-Forwarded-Host` is not read. Since
-  xcespweb then trusts the `Host` it receives on 127.0.0.1, the proxy must
-  be the only way to reach it.
+* **HTTPS (4.0).** From xcesppkg 1.1.1-dev16 the web interface speaks TLS
+  (1.2 or later) on the forward target, also on 127.0.0.1, unless the node
+  sets `management web https false` (accepted only with a loopback
+  bind-address). Read `server/web/https` (§2.2): `true` = open TLS on the
+  `direct-tcpip` channel, `false` = plain HTTP. The certificate is
+  self-signed (made by `xcesp-activate`, new when the node's names or
+  addresses change or 30 days before expiry) or one the node's operator
+  imported (`management web certificate <name>`). xNMS does not verify
+  it against a CA or a host name: it compares the SHA-256 of the
+  certificate it receives (DER, upper-case hex with `:`, as
+  `openssl x509 -fingerprint -sha256` prints it) with
+  `server/web/certificate-fingerprint`, read over SSH, and refuses the
+  connection when they differ. Re-read the key after a reboot light or
+  when the check fails once (a new certificate comes with a service start).
+* **Login (4.0).** Every API route and the manual need a session; only the
+  page shell (`index.html`, `assets/`) and `POST api/login` are public.
+  The xNMS user logs in on the node's login page, which the proxy serves
+  like any other page, with a user of that node's `management aaa`
+  (`server/web/login` = `true`). The session is a cookie
+  `xcesp_session` (HttpOnly, SameSite=Strict, Secure) whose `Path` is the
+  proxy prefix plus `/`, so each device has its own cookie under
+  `https://<xnms>/devices/<id>/web/`. The proxy passes `Cookie` and
+  `Set-Cookie` through **unchanged**. Without a session an API route
+  answers `401`; the UI then shows the login page and returns to the page
+  after the login. A session ends after `server/web/session-timeout` idle
+  minutes (default 15; the live alarm stream does not count as activity),
+  8 hours after the login, at logout, when the user is removed or its role
+  changes, and at every service start.
+* **What the proxy forwards.** Methods: GET, HEAD, and POST for
+  `api/login`, `api/logout` and the tdmtest actions
+  (`api/tdm/<domain>/services/<name>/tdmtest/<verb>`) if xNMS allows them.
+  Headers, unchanged: `Host`, `Origin`, `Cookie`, `Set-Cookie`,
+  `X-XCESP-Web`, `Content-Type`, `Retry-After`, plus `X-Forwarded-Prefix`.
+  Streaming (`api/stream`, server-sent events) must not be buffered.
+* **Host and Origin.** POST routes (login, logout, tdmtest actions) need
+  the header `X-XCESP-Web: 1` and, when the browser sends `Origin`, an
+  origin equal to `http://` or `https://` plus the request's `Host`. A
+  proxy that keeps both headers unchanged passes; `X-Forwarded-Host` is not
+  read. Since xcespweb then trusts the `Host` it receives on 127.0.0.1, the
+  proxy must be the only way to reach it.
+* **Roles.** The node enforces the role of the logged-in user: roles 1-3
+  see everything, run tdmtest actions and download recordings; role 4 sees
+  every page but gets `403` for actions and recordings
+  (`api/health` → `features.actions` / `features.records`).
+  `management web records false` hides recordings for every role.
+* **Limits through the proxy.** Every request reaches the node from
+  127.0.0.1, so the node's lock-out (5 failed logins → refused for 30 s,
+  doubling up to 15 min, `429` with `Retry-After`) counts per user **and**
+  for all xNMS users of that device together, and the node's audit lines
+  record `from 127.0.0.1`. xNMS keeps its own audit of who opened which
+  device. A trusted client address from the proxy is a possible later
+  addition, not part of 4.0.
 * **xNMS policy** (xNMS side, for reference): any xNMS user of the device's
-  tenant may open it; GET/HEAD only (no tdmtest actions); `/api/records`
-  blocked for everyone until xcespweb has a login. That login will be
-  designed together with xNMS.
+  tenant may open it and then needs a login on that node. Whether xNMS
+  forwards the tdmtest POST routes is xNMS's choice; recordings are
+  governed by the node's role (they were blocked by xNMS until the login
+  existed).
 
 ## 2. One command over SSH, no banner (request 4)
 
@@ -349,6 +409,12 @@ reads are stable:
 | `server/web/bind-address`, `server/web/port` | the address and port that start launched it with |
 | `server/web/forward-target` | `host:port` the `xnms` SSH forwarding may open (§1.1); empty when the web interface is not running |
 | `server/web/restart-needed` | `true` \| `false`: the committed `management web` differs from the interface in effect; it follows after `save` and `reboot light`. Always `false` without a `management web` block |
+| `server/web/https` | `true` \| `false`: the interface in effect speaks TLS (§1.1) (*xcespserver 1.1.1-dev9 with xcesppkg 1.1.1-dev16*; this and the keys below exist when the web interface runs) |
+| `server/web/login` | `true` \| `false`: a login is required |
+| `server/web/certificate-fingerprint` | SHA-256 of the certificate in effect, upper-case hex with `:` (`77:A2:FE:...`); empty with `https` `false` |
+| `server/web/certificate` | the cert store name in use; empty = self-signed |
+| `server/web/certificate-expiry` | expiry date of that certificate, for people (`Mar 12 09:51:25 2029 GMT`); the format is not stable |
+| `server/web/session-timeout` | idle minutes before a web session ends; `0` = none |
 | `server/commit-timer/remaining-s` | seconds left, empty when no timer is pending (*exists*) |
 | `server/detected/arch` | `x86_64` \| `arm64` |
 | `server/sw/main/release` | the running platform version, bare: `1.1.1-dev1`, `1.1.1` (the version token of `/var/xcesp/mainsw/VERSION`). Empty when XCESP does not run from an installed package (development tree). *Key exists from xcespserver 1.1.1-dev2*; read it with the one-key form once step 5 ships. |
@@ -937,6 +1003,10 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
 * **Decided (XCESP owner, 2026-11-25):** no 1.0.x twins, no `twin-cli`, no
   sshd or key login on 1.0.x images; nothing is backported to the
   commercial line. Settled by xNMS not managing 1.0.x (§0).
+* **Decided (XCESP owner, 2026-12-08):** web login model (4.0, §1.1):
+  the xNMS user logs in through the proxy with a user of the node
+  (option 1). Not chosen: xNMS logging in with its own node account and
+  keeping one session per device.
 
 Still open:
 
