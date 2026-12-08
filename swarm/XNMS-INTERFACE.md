@@ -120,7 +120,8 @@ the forwarded headers include `Content-Length` and the GET request headers;
 HTTP/1.0 with `Content-Length` works; request bodies are limited to 1 MiB
 (`413`); `xcesp_session` is the only cookie xcespweb reads or sets; what
 `management web login false` means for sandbox nodes; how an absent
-`server/web/*` key reads (§1.1, §2.2).
+`server/web/*` key reads, and the exit status of a failed status read
+(xcespcli 1.1.1-dev8) (§1.1, §2.2).
 
 ## 0. Baseline
 
@@ -443,7 +444,10 @@ reads are stable:
 A key that does not exist on the node (an older release, or the
 `server/web/*` keys while the web interface does not run) exits with
 status 1 and `ERROR: <key>: unknown status key` on stderr. No connection to
-xcespserver exits with status 3 (§2). To tell an older node from a node
+xcespserver exits with status 3 (§2). A status read that fails prints
+`ERROR: <key>: status read failed` and exits with status 1 from xcespcli
+1.1.1-dev8 (earlier: status 0 with empty stdout; treat that as a transient
+failure). To tell an older node from a node
 without a running web interface, read `server/sw/main/release` and
 `server/web/enabled`.
 | `server/commit-timer/remaining-s` | seconds left, empty when no timer is pending (*exists*) |
