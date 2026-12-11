@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.2, 2026-12-11; for xNMS review)
+# XCESP ↔ xNMS interface agreement (version 4.3, 2026-12-11)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -137,6 +137,15 @@ stored `${enc:v2:<key-id>:…}` and a fleet key makes a config portable
 between nodes that hold it. New command `secrets-key` (role 1), status keys
 `server/secrets/*`, seed file `fleet.key`, and the error a twin returns for
 a backup whose key it lacks (§6.5). `reset` keeps the device's key (§3).
+
+**Changes in version 4.3** (accepted by xNMS 2026-12-11; xcesp-swarm
+on `next`, no new image): a swarm-wide secrets key. Swarm setting
+`FLEET_KEY=<name>` names the root-only key file `/etc/xcesp-swarm/keys/<name>.key`;
+swarms that name the same file share the key. Precedence: device seed
+`fleet.key` > seed `default/fleet.key` > `FLEET_KEY` > the device's current
+key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
+running devices, state kept; also delegated. Sandboxes get the key of
+`SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
 
 ## 0. Baseline
 
@@ -560,7 +569,7 @@ so one call takes at most twice `--timeout`.
 
 The reset **keeps** the container, the identity (hostname, mgmt IP, MACs),
 the SSH host keys (`lib/ssh/`), `instance-machine-id` (the licence identity),
-the secrets key (`lib/keys/`, 4.2; a seed `fleet.key` replaces it, §6.5)
+the secrets key (`lib/keys/`, 4.2; the device's key file of §6.5 replaces it, 4.3)
 and `dsk/`, `log/`. Licence codes are configuration: they come from the
 seed like everything else. Resets of one device are serialised (a lock per
 device).
@@ -645,6 +654,7 @@ is **not** delegated. Instead, `xcesp-swarm install` ships:
 | `status`, `health`, `inventory`, `list`, `show` (read only) | `exec`, `shell`, `install` |
 | `reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]`, where a seed is a name under `/etc/xcesp-swarm/seeds/`, not a path | `init`, `up`, `down`, `scale`, `destroy` |
 | `restart <swarm> <dev>` | `log` (may show secrets), `recreate` |
+| `secrets-key <swarm> [<dev>\|all] [--json]` (4.3, §6.5) | |
 
 xNMS reaches every twin over SSH like a managed node, so nothing that runs
 inside a device is delegated.
@@ -702,6 +712,7 @@ and never sourced:
 | `SANDBOX_IDS` | range of swarm ids for sandboxes, e.g. `40-55`; `create` takes the first free one |
 | `SANDBOX_MAX_NODES` | devices per sandbox |
 | `SANDBOX_MAX_TOTAL` | devices over all sandboxes |
+| `SANDBOX_FLEET_KEY` | 4.3: secrets key of every sandbox, a name under `/etc/xcesp-swarm/keys/`; `create` writes it as the sandbox's `FLEET_KEY`; empty = per-device keys (§6.5) |
 
 **`create`** checks every value, then: the image must be `xcesp:<tag>` and
 already loaded on the host (no pull). The seed files are read **as the
@@ -1075,18 +1086,71 @@ machine-id mode has a key no twin can have: its secrets must be re-entered
 (the replica transform replaces them) or the field node moves to a fleet
 key first.
 
-**Seed file `fleet.key`** (xcesp-swarm). A seed directory may hold
-`fleet.key` (first line = the key, or `PASS` for the lab key):
+**Swarm-wide key and seed files (4.3).** The key a device gets from
+xcesp-swarm is, in this order:
 
-* container path (`up` of a new device, `reset`): the device installs it as
-  its active key at start (the old key becomes a previous key) and deletes
-  the file from `cfg/`. Without a seed `fleet.key`, `reset` keeps the
-  device's key.
-* `reset --soft`: `secrets-key install` (or `lab`) runs before
-  `--replace-config`; "already the active key" counts as success.
+1. `<seed>/<device>/fleet.key` (e.g. `seeds/twins/twins-007/fleet.key`);
+2. `<seed>/default/fleet.key`;
+3. the swarm's `FLEET_KEY=<name>` (swarm definition, `init --fleet-key
+   <name>`) = `/etc/xcesp-swarm/keys/<name>.key`;
+4. none: the device keeps the key it has (machine-id on a new device).
 
-The seed holds the key in clear (mode 0600 in the device's `cfg/` until the
-start): protect `/etc/xcesp-swarm/seeds/` like the xNMS SSH key.
+A key file holds the key on its first line, or `PASS` for the lab key.
+**The key is the first line with CR characters removed; spaces are part of
+the key.** Its key id is the first 8 hex of sha256 of exactly that string.
+xcesp-swarm (`show`, `secrets-key` output), the device
+(`server/secrets/fingerprint`, `${enc:v2:<kid>:…}`) and `secrets-key
+install` over SSH (stdin or `file`) all apply this rule, so the ids are
+equal; tested with a CRLF file whose key line ends in spaces.
+Files under `keys/` must be regular files (no symlink), owned by root, mode
+0600 (`install` creates `keys/` with mode 0700); otherwise the device is
+not created / reset and the command fails with the file's path (never its
+content). Swarms that name the same file share the key: on XNMS1, preprod,
+twins and sandboxes all use e.g. `FLEET_KEY=xnms1`, so a twin decrypts the
+replica's secrets and the replica transform no longer needs placeholders
+for them. Different fleets / tenants use different names.
+
+**When the key is applied:**
+
+| Path | Effect |
+|---|---|
+| `up` / `scale` (new device), `reset` (container path) | the key is written into the new `cfg/` as `fleet.key` (0600); the device installs it at start and deletes the file |
+| `reset --soft` | `secrets-key install` (or `lab`) runs before `--replace-config`; "already the active key" counts as success |
+| `up` of existing devices, `restart`, `recreate` | no change: the device keeps its key (state kept) |
+| `secrets-key <swarm> [<dev>\|all] [--json]` | on every running device (or one): `secrets-key install` with the key on stdin; running and startup configs re-encrypted in place, nothing else changes |
+
+`secrets-key` prints one line per device: text `<device> <result> <kid>`,
+or with `--json`
+`{"device":"twins-007","result":"installed"|"unchanged"|"none"|"failed","kid":"ee2b891c"}`
+plus `"error":"…"` when failed (device not running, timer-commit pending,
+key file missing or unsafe). `none` = no key applies to that device. Exit 0
+when no device failed, 1 otherwise; a swarm where no device has a key
+refuses with exit 1 (2 through the delegate for a refused argument). It is
+repeatable: a second run reports `unchanged`.
+
+**Delegation.** `secrets-key` is delegated (§3.1) for the swarms of
+`DELEGATE_SWARMS` and for `sbx-*`. The caller never names a key file: the
+key comes from the swarm definition and `keys/`, both root-owned. Preprod is
+not delegated (§3.1): xNMS installs its key per node over SSH
+(`ssh <node> secrets-key install < key`, as for field nodes), or the owner
+runs `xcesp-swarm secrets-key preprod` as root.
+
+**Sandboxes.** `sandbox create` takes the key from `SANDBOX_FLEET_KEY` in
+`delegate.conf` (§3.2), checked before anything is created. A `fleet.key`
+in a sandbox seed directory is ignored (the delegate stages only
+`xcespserver.conf` and `ports`).
+
+**Visibility.** `show <swarm>` prints the key name and its key id, never the
+key. Per device, xNMS reads `server/secrets/fingerprint` (§2.2). The key is
+never on a command line, in output or in a log; tested: no key material in
+the device logs, `cfg/` or state outside `lib/keys/`.
+
+**Rollout on XNMS1** (owner-approved separately): create
+`/etc/xcesp-swarm/keys/<name>.key` (root, 0600), set `FLEET_KEY` in
+`preprod.conf` and `twins.conf` and `SANDBOX_FLEET_KEY` in
+`delegate.conf`, then `xcesp-swarm secrets-key preprod` and `… twins`.
+New sandboxes get it at `create`; existing ones with
+`xcesp-swarm-delegate secrets-key sbx-<name>`.
 
 ## 7. Health states (stable, used by `status`, `monitor`, `health`)
 

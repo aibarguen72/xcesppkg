@@ -13,6 +13,8 @@
 #   reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]
 #                      <name> = a seed under /etc/xcesp-swarm/seeds/, not a path
 #   restart <swarm> <dev>
+#   secrets-key <swarm> [<dev>|all] [--json]   install the devices' secrets key
+#                      (seed fleet.key, else the swarm's FLEET_KEY), state kept
 #   sandbox create sbx-<name> --nodes N --image xcesp:<tag> --seed-dir <dir>
 #                  [--nets "<n1> <n2>.."] [--links "<a>:<if>-<b>:<if> .."]
 #   sandbox up|down|destroy sbx-<name>
@@ -27,6 +29,8 @@
 #   SANDBOX_IDS="40-55"        swarm ids for sandboxes (mgmt subnets 10.<200+id>)
 #   SANDBOX_MAX_NODES=20       devices per sandbox
 #   SANDBOX_MAX_TOTAL=30       devices over all sandboxes
+#   SANDBOX_FLEET_KEY="xnms1"  secrets key of every sandbox: /etc/xcesp-swarm/
+#                     keys/<name>.key (XNMS-INTERFACE §6.5); empty = per-device keys
 # Seed files are read as the calling user (sudo's SUDO_USER), never as
 # root: only <dir>/default/{xcespserver.conf,ports} and
 # <dir>/sbx-<name>-NNN/{xcespserver.conf,ports}, regular files (no
@@ -67,6 +71,7 @@ SB_ROOT=$(conf_get SANDBOX_SEED_ROOT '^/[A-Za-z0-9._/-]+$')
 SB_IDS=$(conf_get SANDBOX_IDS '^[0-9]{1,2}-[0-9]{1,2}$')
 SB_MAX=$(conf_get SANDBOX_MAX_NODES '^[0-9]{1,3}$')
 SB_TOTAL=$(conf_get SANDBOX_MAX_TOTAL '^[0-9]{1,4}$')
+SB_KEY=$(conf_get SANDBOX_FLEET_KEY '^[a-z0-9][a-z0-9._-]{0,63}$')
 [ -n "${ALLOWED// /}" ] || [ -n "$SB_ROOT" ] \
     || refuse "DELEGATE_SWARMS and SANDBOX_SEED_ROOT are empty in $CONF: nothing is delegated"
 
@@ -185,8 +190,16 @@ sandbox_create() {
         sb_copy "$u" "$real/$d/xcespserver.conf" "$stage/$d/xcespserver.conf" "$real"
         sb_copy "$u" "$real/$d/ports" "$stage/$d/ports" "$real"
     done
+    # The sandbox's secrets key comes from delegate.conf only, never from
+    # the caller (a seed fleet.key is not among the staged files).
+    local fk=()
+    if [ -n "$SB_KEY" ]; then
+        [[ "$SB_KEY" != *..* ]] && [ -f "$ETC/keys/$SB_KEY.key" ] && [ ! -L "$ETC/keys/$SB_KEY.key" ] \
+            || refuse "SANDBOX_FLEET_KEY: $ETC/keys/$SB_KEY.key missing or not a regular file"
+        fk=(--fleet-key "$SB_KEY")
+    fi
     run_nx init "$name" --id "$id" --nodes "$nodes" --image "$image" --nets "$nets" \
-        --links "$links" --seed-dir "$stage" --license-enforce false || exit 1
+        --links "$links" --seed-dir "$stage" --license-enforce false "${fk[@]}" || exit 1
     SB_CLEANUP=""; trap - EXIT
     # create = define + up, all or nothing: a failed up removes the whole
     # sandbox again (containers, networks, definition, staged seed).
@@ -246,6 +259,18 @@ case "$cmd" in
             esac
         done
         run "${args[@]}" ;;
+    secrets-key)
+        [ $# -ge 1 ] && [ $# -le 3 ] || refuse "usage: secrets-key <swarm> [<dev>|all] [--json]"
+        swarm_ok "$1"; args=(secrets-key "$1"); shift
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --json) args+=(--json) ;;
+                all) args+=(all) ;;
+                *) dev_ok "${args[1]}" "$1"; args+=("$1") ;;
+            esac
+            shift
+        done
+        run "${args[@]}" ;;
     sandbox)
         sb_enabled
         sub="${1:-}"; [ $# -gt 0 ] && shift
@@ -272,5 +297,5 @@ case "$cmd" in
     ""|help|-h|--help)
         sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
     *)
-        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, sandbox)" ;;
+        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, secrets-key, sandbox)" ;;
 esac

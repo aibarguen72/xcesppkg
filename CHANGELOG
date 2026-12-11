@@ -1,5 +1,19 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- xcesp-swarm: swarm-wide secrets key (XNMS-INTERFACE 4.3).  Swarm
+  setting `FLEET_KEY=<name>` (`init --fleet-key`) = root-only
+  `/etc/xcesp-swarm/keys/<name>.key` (first line = key or PASS); precedence
+  seed `<device>/fleet.key` > seed `default/fleet.key` > `FLEET_KEY` >
+  current key.  Applied to new devices and at `reset` (soft: `secrets-key
+  install` before the seed config), checked before anything is written or
+  wiped; new command `secrets-key <swarm> [<dev>|all] [--json]` installs it
+  on running devices, state kept; `show` prints the key id.  Delegate:
+  `secrets-key` delegated; `sandbox create` sets the sandbox key from
+  `SANDBOX_FLEET_KEY` in delegate.conf.  `install` creates `keys/` (0700).
+  A seed `fleet.key` is no longer copied into cfg as a config file.
+
 ## 1.1.1-dev19
 
 - Bundles xcespserver 1.1.1-dev11, xcespcli 1.1.1-dev10, xcespproc 1.1.1-dev8,

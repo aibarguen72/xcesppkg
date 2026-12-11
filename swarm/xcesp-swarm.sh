@@ -23,6 +23,8 @@
 #       --seed <name>            first-start config: $XCESP_SWARM_ETC/seeds/<name>/ (see README)
 #       --seed-dir <dir>         same, from any directory
 #       --license-enforce true|false  default false (xNMS test system)
+#       --fleet-key <name>       secrets key of the swarm: $XCESP_SWARM_ETC/keys/<name>.key
+#                                (first line = key, or PASS = lab key; XNMS-INTERFACE §6.5)
 #       --force                  overwrite an existing definition
 #   up <swarm> [--nodes N]       create networks, create/start devices 1..N
 #   down <swarm>                 stop every device (containers + state kept)
@@ -51,6 +53,9 @@
 #   shell <swarm> <dev>          shell on a device
 #   log <swarm> <dev> [-f]       device log (entrypoint + xcespwdog)
 #   exec <swarm> <dev>|all -- <cmd...>   run a command on one/all devices
+#   secrets-key <swarm> [<dev>|all] [--json]
+#                                install the device's key (seed fleet.key, else the
+#                                swarm's FLEET_KEY) on running devices, state kept
 #   install                      install to /usr/local/sbin + systemd unit
 #                                xcesp-swarm@<swarm>.service (up/down at boot),
 #                                xcesp-swarm-delegate + sudoers for group xnms
@@ -90,7 +95,7 @@ load_conf() {
     [ -f "$f" ] || die "swarm '$SWARM' not defined ($f; use: xcesp-swarm init $SWARM --id <n>)"
     SWARM_ID=""; NODES=1; IMAGE=""; MGMT_SUBNET=""; MGMT_GATEWAY=""; HOST_OFFSET=10
     TRAFFIC_NETS="net1 net2"; CPUS=""; MEMORY=""; PARALLEL=8; SEED_DIR=""; STATE_DIR=""
-    SEED=""; LICENSE_ENFORCE=false; LINKS=""
+    SEED=""; LICENSE_ENFORCE=false; LINKS=""; FLEET_KEY=""
     # shellcheck disable=SC1090
     . "$f"
     [[ "$SWARM_ID" =~ ^[0-9]+$ ]] && [ "$SWARM_ID" -ge 1 ] && [ "$SWARM_ID" -le 55 ] \
@@ -107,6 +112,13 @@ load_conf() {
         [ -d "$SEED_DIR" ] || die "$f: seed '$SEED' not found ($SEED_DIR)"
     fi
     case "$LICENSE_ENFORCE" in true|false) ;; *) die "$f: LICENSE_ENFORCE must be true or false" ;; esac
+    # 4.3: the swarm's secrets key, $ETC/keys/<name>.key (checked when used).
+    KEY_FILE=""
+    if [ -n "$FLEET_KEY" ]; then
+        [[ "$FLEET_KEY" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] && [[ "$FLEET_KEY" != *..* ]] \
+            || die "$f: bad FLEET_KEY name '$FLEET_KEY'"
+        KEY_FILE="$ETC/keys/$FLEET_KEY.key"
+    fi
     [ -n "$IMAGE" ] || die "$f: IMAGE is empty"
     local base="${MGMT_SUBNET%/*}" len="${MGMT_SUBNET#*/}"
     [[ "$len" =~ ^[0-9]+$ ]] && [ "$len" -ge 8 ] && [ "$len" -le 30 ] || die "$f: bad MGMT_SUBNET $MGMT_SUBNET"
@@ -346,7 +358,7 @@ remove_stale_bridges() {
 seed_src() {
     [ -n "$SEED_DIR" ] || return 0
     local d="$SEED_DIR/$(hname "$1")"
-    if [ -d "$d" ] && [ -n "$(cd "$d" && find . -type f ! -path ./ports | head -1)" ]; then echo "$d"
+    if [ -d "$d" ] && [ -n "$(cd "$d" && find . -type f ! -path ./ports ! -path ./fleet.key | head -1)" ]; then echo "$d"
     elif [ -d "$SEED_DIR/default" ]; then echo "$SEED_DIR/default"; fi
 }
 # Seed file $2 for device $1 on stdout, placeholders replaced.
@@ -361,21 +373,60 @@ image_defaults() {
     "$ENGINE" run --rm --network none --entrypoint tar "$1" -C "/usr/share/xcesp-ctr/$2" -cf - .
 }
 seed_cfg() {
-    local i="$1" cfg="$2" img="${3:-$IMAGE}" src f rel
+    local i="$1" cfg="$2" img="${3:-$IMAGE}" src f rel kf
     [ -z "$(ls -A "$cfg" 2>/dev/null)" ] || return 0
+    # The device's key file is checked before anything is written (4.3).
+    kf=$(effective_key "$i"); [ -z "$kf" ] || key_file_ok "$kf" || return 1
     # Image defaults first (the entrypoint would do it only for an EMPTY cfg,
     # and LICENSE_ENFORCE must be set before the first start).
     image_defaults "$img" cfg | tar -xf - -C "$cfg"
+    place_key "$i" "$cfg" || return 1
     src=$(seed_src "$i")
     [ -n "$src" ] || return 0
-    (cd "$src" && find . -type f ! -path ./ports) | while read -r rel; do
+    (cd "$src" && find . -type f ! -path ./ports ! -path ./fleet.key) | while read -r rel; do
         f="$cfg/${rel#./}"
         mkdir -p "$(dirname "$f")"
         render_seed "$i" "$src/$rel" > "$f"
-        # 1.1.1 fleet key: the entrypoint moves it into lib/keys on start.
-        [ "$rel" = "./fleet.key" ] && chmod 0600 "$f"
     done
     echo "seeded cfg from $src"
+}
+
+# ---------------------------------------------------------- secrets key (4.3)
+# The key file of device $1 (XNMS-INTERFACE §6.5): the seed's
+# <dev>/fleet.key, else its default/fleet.key, else the swarm's FLEET_KEY
+# ($ETC/keys/<name>.key), else none ("").  The key itself is never put on a
+# command line or printed: only its key id.
+effective_key() {
+    local i="$1" f
+    if [ -n "$SEED_DIR" ]; then
+        for f in "$SEED_DIR/$(hname "$i")/fleet.key" "$SEED_DIR/default/fleet.key"; do
+            [ -s "$f" ] && { echo "$f"; return 0; }
+        done
+    fi
+    [ -n "$KEY_FILE" ] && echo "$KEY_FILE"
+    return 0
+}
+# A key file must be a regular file (no symlink) and, as root, root-owned
+# and not readable by group or others.
+key_file_ok() {
+    local f="$1" own mode
+    [ -f "$f" ] && [ ! -L "$f" ] || { echo "key file $f missing or not a regular file" >&2; return 1; }
+    [ -s "$f" ] || { echo "key file $f is empty" >&2; return 1; }
+    if [ "$ROOT" = 1 ]; then
+        read -r own mode < <(stat -c '%u %a' "$f")
+        [ "$own" = 0 ] || { echo "key file $f is not owned by root" >&2; return 1; }
+        (( (8#$mode & 8#077) == 0 )) || { echo "key file $f is readable by group/others (chmod 600)" >&2; return 1; }
+    fi
+}
+# Key id of a key file: first 8 hex of sha256(first line).
+key_kid() { head -n1 "$1" | tr -d '\r\n' | sha256sum | cut -c1-8; }
+# Put device $1's key into its new cfg dir $2 as fleet.key (mode 0600): the
+# entrypoint installs it at start and deletes the file.
+place_key() {
+    local kf; kf=$(effective_key "$1")
+    [ -n "$kf" ] || return 0
+    key_file_ok "$kf" || return 1
+    head -n1 "$kf" | tr -d '\r' | as_ns sh -c 'umask 077; cat > "$1"' sh "$2/fleet.key"
 }
 
 # [SERVER] LICENSE_ENFORCE in the device's xcespserver.ini (contract §6.3).
@@ -402,7 +453,7 @@ start_node() {
     fi
     st="$STATE_DIR/$(hname "$i")"
     mkdir -p "$st/cfg" "$st/lib" "$st/dsk" "$st/log"
-    seed_cfg "$i" "$st/cfg"
+    seed_cfg "$i" "$st/cfg" || { echo "$(hname "$i"): not created" >&2; return 1; }
     set_license_enforce "$st/cfg"
     local args=(run -d --name "$c" --hostname "$(hname "$i")"
         --privileged --restart on-failure --stop-timeout 45
@@ -643,11 +694,13 @@ wait_up() {
 
 # Container path (contract §3): stop, wipe cfg + the config-derived state in
 # lib (kept: instance-machine-id = licence identity, ssh/ = host keys,
-# keys/ = secrets key, 1.1.1; a seed fleet.key replaces it), restore
+# keys/ = secrets key, 1.1.1; the device's key file replaces it), restore
 # the image defaults, seed, set LICENSE_ENFORCE, start.  dsk/ and log/ stay.
 reset_hard() {
     local i="$1" img="$2" st c
     c=$(cname "$i"); st="$STATE_DIR/$(hname "$i")"
+    # The key file is checked before the device is stopped and wiped (4.3).
+    local kf; kf=$(effective_key "$i"); [ -z "$kf" ] || key_file_ok "$kf" || return 1
     "$ENGINE" stop -t 40 "$c" >/dev/null
     as_ns find "$st/cfg" -mindepth 1 -delete
     as_ns find "$st/lib" -mindepth 1 -maxdepth 1 ! -name instance-machine-id ! -name ssh \
@@ -685,20 +738,9 @@ reset_soft() {
     local rc=0
     out=$("$ENGINE" exec "$c" xcespcli -c confirm 2>&1) || rc=$?
     [ "$rc" = 0 ] || [ "$rc" = 4 ] || { echo "confirm: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
-    # 1.1.1 fleet key: the seed's key first, so the seed config's secrets
+    # Fleet key (4.3): the device's key first, so the seed config's secrets
     # are encrypted with it ("already the active key" is fine).
-    if [ -n "$src" ] && [ -s "$src/fleet.key" ]; then
-        rc=0
-        if [ "$(head -n1 "$src/fleet.key" | tr -d '\r')" = "PASS" ]; then
-            out=$("$ENGINE" exec "$c" xcespcli -c "secrets-key lab" 2>&1) || rc=$?
-        else
-            out=$(head -n1 "$src/fleet.key" | "$ENGINE" exec -i "$c" xcespcli -c "secrets-key install" 2>&1) || rc=$?
-        fi
-        if [ "$rc" != 0 ] && ! grep -q "already the active key" <<< "$out"; then
-            echo "secrets-key: $(echo "$out" | tr '\n' ' ')" >&2; return 1
-        fi
-        rc=0
-    fi
+    install_key "$i" >/dev/null || return 1
     out=$(printf '%s\n' "$conf" | "$ENGINE" exec -i "$c" xcespcli --replace-config - 2>&1) \
         || { echo "replace-config: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
     out=$("$ENGINE" exec "$c" xcespcli -c save 2>&1) \
@@ -749,7 +791,7 @@ cmd_reset() {
     fi
     if [ "$mode" = hard ]; then
         since=$(date +%s)
-        reset_hard "$i" "$img"
+        reset_hard "$i" "$img" || die "reset: $(hname "$i") not reset (secrets key)"
         wait_up "$i" "$img" "$tmo" "$since" || result=timeout
     else
         wait_up "$i" "$img" "$tmo" || result=timeout
@@ -766,7 +808,7 @@ cmd_reset() {
 # ------------------------------------------------------------------ commands
 cmd_init() {
     local name="${1:-}"; check_name "$name"; shift
-    local id="" nodes=1 image="" subnet="" nets="net1 net2" links="" cpus="" mem="" seed="" seedname="" lic=false force=0
+    local id="" nodes=1 image="" subnet="" nets="net1 net2" links="" cpus="" mem="" seed="" seedname="" lic=false force=0 fkey=
     while [ $# -gt 0 ]; do
         case "$1" in
             --id) id="$2"; shift 2 ;;
@@ -780,6 +822,7 @@ cmd_init() {
             --seed-dir) seed="$(readlink -f "$2")"; shift 2 ;;
             --seed) seedname="$2"; shift 2 ;;
             --license-enforce) lic="$2"; shift 2 ;;
+            --fleet-key) fkey="$2"; shift 2 ;;
             --force) force=1; shift ;;
             *) die "init: unknown option $1" ;;
         esac
@@ -808,6 +851,8 @@ cmd_init() {
     [ -z "$seedname" ] || { [[ "$seedname" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] && [[ "$seedname" != *..* ]]; } \
         || die "init: bad --seed '$seedname'"
     [[ "$lic" =~ ^(true|false)$ ]] || die "init: --license-enforce true|false"
+    [ -z "$fkey" ] || { [[ "$fkey" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] && [[ "$fkey" != *..* ]]; } \
+        || die "init: bad --fleet-key '$fkey'"
     local f="$ETC/$name.conf" o
     [ -f "$f" ] && [ "$force" = 0 ] && die "$f exists (--force to overwrite)"
     for o in $(swarm_confs); do
@@ -835,6 +880,7 @@ PARALLEL=8                  # devices created/started at the same time
 SEED="$seedname"                      # optional: named seed $ETC/seeds/<name>/ (wins over SEED_DIR)
 SEED_DIR="$seed"                  # optional: <dir>/<device>/ or <dir>/default/ -> first-start cfg
 LICENSE_ENFORCE=$lic              # [SERVER] LICENSE_ENFORCE written into each device at creation
+FLEET_KEY="$fkey"                    # optional: secrets key $ETC/keys/<name>.key for new / reset devices (§6.5)
 #STATE_DIR=$SHOME/$name    # per-device state directories
 EOF
     chmod 0644 "$tmpf" && mv -f "$tmpf" "$f"
@@ -853,6 +899,12 @@ cmd_show_short() {
         echo "  $(lname "$n"): link $(hname "${LK_DA[$n]}"):${LK_IA[$n]} - $(hname "${LK_DB[$n]}"):${LK_IB[$n]}"
     done
     echo "  state $STATE_DIR"
+    if [ -n "$FLEET_KEY" ]; then
+        if key_file_ok "$KEY_FILE" 2>/dev/null; then echo "  secrets key $FLEET_KEY (key id $(key_kid "$KEY_FILE"))"
+        else echo "  secrets key $FLEET_KEY ($KEY_FILE missing or unsafe)"; fi
+    else
+        echo "  secrets key: none (seed fleet.key or per-device key)"
+    fi
 }
 
 cmd_up() {
@@ -1074,6 +1126,7 @@ WantedBy=multi-user.target
 EOF
     mkdir -p "$ETC" "$SHOME"
     install -d -m 0755 -o root -g root "$ETC/seeds"
+    install -d -m 0700 -o root -g root "$ETC/keys"
     systemctl daemon-reload
     echo "installed /usr/local/sbin/xcesp-swarm and xcesp-swarm@.service"
     echo "  boot start: systemctl enable --now xcesp-swarm@<swarm>"
@@ -1124,6 +1177,63 @@ EOF
     getent group xnms >/dev/null || warn "group xnms does not exist yet (groupadd xnms; usermod -aG xnms <xnms user>)"
 }
 
+# Install device $1's key on the running device (secrets-key install, the
+# key on stdin; PASS = secrets-key lab).  Prints "<result> <kid>" with
+# result installed | unchanged | none; returns 1 (reason on stderr) on failure.
+install_key() {
+    local i="$1" c kf out rc=0
+    c=$(cname "$i"); kf=$(effective_key "$i")
+    [ -n "$kf" ] || { echo "none -"; return 0; }
+    key_file_ok "$kf" || return 1
+    if [ "$(head -n1 "$kf" | tr -d '\r')" = PASS ]; then
+        out=$("$ENGINE" exec "$c" xcespcli -c "secrets-key lab" 2>&1) || rc=$?
+    else
+        out=$(head -n1 "$kf" | tr -d '\r' | "$ENGINE" exec -i "$c" xcespcli -c "secrets-key install" 2>&1) || rc=$?
+    fi
+    if [ "$rc" = 0 ]; then echo "installed $(key_kid "$kf")"
+    elif grep -q "already the active key" <<< "$out"; then echo "unchanged $(key_kid "$kf")"
+    else echo "$(echo "$out" | tr '\n' ' ')" >&2; return 1; fi
+}
+
+# secrets-key <swarm> [<dev>|all] [--json]: install each device's key on the
+# running devices; the device keeps its state (running and startup configs
+# are re-encrypted in place).  Exit 0 when no device failed.
+cmd_secrets_key() {
+    local target=all json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) json=1; shift ;;
+            -*) die "secrets-key: unknown option $1" ;;
+            *) target="$1"; shift ;;
+        esac
+    done
+    need_engine
+    local nodes i res kid err out fail=0 any=0
+    if [ "$target" = all ]; then nodes=$(existing_nodes); else nodes=$(node_arg "$target"); fi
+    for i in $nodes; do
+        if [ -n "$(effective_key "$i")" ]; then any=1; fi
+    done
+    [ "$any" = 1 ] || die "secrets-key: no key for $SWARM (set FLEET_KEY, or a seed fleet.key)"
+    for i in $nodes; do
+        if [ "$("$ENGINE" container inspect -f '{{.State.Running}}' "$(cname "$i")" 2>/dev/null)" != true ]; then
+            res=failed; kid=-; err="device not running"
+        elif out=$(install_key "$i" 2>"$STATE_DIR/.sk.err"); then
+            read -r res kid <<< "$out"; err=""
+        else
+            res=failed; kid=-; err=$(cat "$STATE_DIR/.sk.err")
+        fi
+        rm -f "$STATE_DIR/.sk.err"
+        if [ "$res" = failed ]; then fail=1; fi
+        if [ "$json" = 1 ]; then
+            printf '{"device":"%s","result":"%s","kid":"%s"%s}\n' "$(hname "$i")" "$res" "$kid" \
+                "$( [ -n "$err" ] && printf ',"error":"%s"' "$(printf '%s' "$err" | tr -d '"\\' | tr '\n' ' ')")"
+        else
+            printf '%-20s %-10s %s%s\n' "$(hname "$i")" "$res" "$kid" "${err:+  $err}"
+        fi
+    done
+    [ "$fail" = 0 ]
+}
+
 cmd_exec() {
     local target="${1:-}"; shift || true
     [ "${1:-}" = -- ] && shift
@@ -1166,6 +1276,7 @@ case "$cmd" in
     log)       load_conf "${1:-}"; need_engine; n=$(node_arg "${2:-}"); shift 2
                exec "$ENGINE" logs "$@" "$(cname "$n")" ;;
     exec)      load_conf "${1:-}"; shift; cmd_exec "$@" ;;
+    secrets-key) load_conf "${1:-}"; shift; cmd_secrets_key "$@" ;;
     reset)     load_conf "${1:-}"; shift; cmd_reset "$@" ;;
     recreate)  load_conf "${1:-}"; shift; cmd_recreate "$@" ;;
     help|-h|--help) sed -n '2,/^set -euo/p' "$SELF" | sed '$d; s/^# \{0,1\}//' ;;

@@ -169,6 +169,26 @@ management
 
 When the xNMS key changes, update the seed and reset the twins.
 
+## Secrets key (`FLEET_KEY`, `secrets-key`)
+
+Devices that share a secrets key read each other's encrypted secrets
+(`${enc:v2:<key-id>:…}`; XNMS-INTERFACE §6.5). One key file per fleet,
+root-only:
+
+```
+install -d -m 0700 /etc/xcesp-swarm/keys
+openssl rand -hex 32 > /etc/xcesp-swarm/keys/xnms1.key   # or: echo PASS (lab key)
+chmod 600 /etc/xcesp-swarm/keys/xnms1.key
+xcesp-swarm init twins --id 2 --fleet-key xnms1 ...      # or FLEET_KEY="xnms1" in the .conf
+xcesp-swarm secrets-key twins --json                     # existing devices, state kept
+```
+
+A device gets `<seed>/<device>/fleet.key`, else `<seed>/default/fleet.key`,
+else the swarm's `FLEET_KEY`. New devices and `reset` install it at start;
+`reset --soft` installs it before the seed config; `restart`, `recreate` and
+`up` of existing devices keep their key. Sandboxes take `SANDBOX_FLEET_KEY`
+from `delegate.conf`. `show` prints the key id, never the key.
+
 ## Reset a device (`reset`)
 
 ```
@@ -211,7 +231,7 @@ sudo -u xnms sudo xcesp-swarm-delegate reset twins 7 --soft --json
 ```
 
 Delegated: `status`, `health`, `inventory`, `list` (delegated swarms only),
-`show`, `reset` and `restart <swarm> <dev>`. Never delegated: `exec`,
+`show`, `reset`, `restart <swarm> <dev>` and `secrets-key`. Never delegated: `exec`,
 `shell`, `log`, `install`, `init`, `up`, `down`, `scale`, `destroy`
 (a shell in a privileged device is root on the host). Every argument is
 checked; a refused call exits 2.
