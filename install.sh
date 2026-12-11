@@ -204,6 +204,28 @@ else
     warn "xcesp-cpu-layout not in package — server cpu-layout will be inert"
 fi
 
+# xcesp-hostperms → /usr/lib/xcesp/ and mainsw/scripts/ (ikata-agents#101).
+# Re-applies XCESP's changes to package-owned files (charon setuid, daemon
+# caps, FRR access).  xcesp-activate runs it on every start and installs the
+# apt / dnf hooks that run it after every package transaction.  dnf5 needs
+# the actions plugin for its hook: installed here, best effort.
+info "Installing xcesp-hostperms..."
+src="$INSTALL_DIR/scripts/xcesp-hostperms"
+if [ -f "$src" ]; then
+    install -d -o root -g root -m 0755 /usr/lib/xcesp "$MAINSW_DIR/scripts"
+    install -o root -g root -m 0755 "$src" /usr/lib/xcesp/xcesp-hostperms
+    install -o root -g root -m 0755 "$src" "$MAINSW_DIR/scripts/xcesp-hostperms"
+    info "  /usr/lib/xcesp/xcesp-hostperms (and $MAINSW_DIR/scripts/)"
+    if command -v dnf5 >/dev/null 2>&1 && [ "${XCESP_NO_PKG_INSTALL:-0}" != "1" ] \
+            && ! ls /usr/lib*/libdnf5/plugins/actions.so >/dev/null 2>&1; then
+        timeout 300 dnf -y -q install libdnf5-plugin-actions >/dev/null 2>&1 \
+            && info "  libdnf5-plugin-actions installed (dnf hook)" \
+            || warn "dnf could not install libdnf5-plugin-actions: after a dnf update, restart XCESP"
+    fi
+else
+    warn "xcesp-hostperms not in package — package updates may break IPsec until XCESP restarts"
+fi
+
 # xcesp-fw-zone → /usr/lib/xcesp/ (NOT on PATH) and mainsw/scripts/, plus its
 # sudoers rule (ikata-agents#44).  xcesp-activate creates the firewalld zone
 # `xcesp` on every start; xcespproc binds the router default links it
@@ -747,8 +769,10 @@ fi
 
 if [ "$PYTHON_MODE" = "venv" ]; then
     python3 -m venv "$VENV_DIR"
-    # Offline hosts: the upgrade needs the package index; keep the venv's pip.
-    "$VENV_DIR/bin/pip" install --quiet --timeout 10 --retries 1 --upgrade pip 2>/dev/null \
+    # pip: xcesp-pyinstall (below) upgrades it from the shipped wheels/pip-*.whl,
+    # offline (ikata-agents#102).  The index upgrade is for packages without one.
+    ls "$MAINSW_DIR"/wheels/pip-*.whl >/dev/null 2>&1 \
+    || "$VENV_DIR/bin/pip" install --quiet --timeout 10 --retries 1 --upgrade pip 2>/dev/null \
         || warn "  pip not upgraded (package index unreachable?) — using the venv's own pip"
 
     # 0.5.122+: packages ship as pre-built wheels (wheels/) so nothing is

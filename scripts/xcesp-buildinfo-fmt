@@ -1,0 +1,9 @@
+#!/bin/sh
+# xcesp-buildinfo-fmt — format xcesp-buildinfo output (stdin) as the VERSION
+# file's "Built with" section, which xcesp-sbom.py reads back.
+printf '%-22s %s\n' "Built with" "Package / version"
+printf '%-22s %s\n' "----------" "-----------------"
+awk -F'\t' '
+    $1 == "static"   { printf "%-22s %s %s (%s, static)\n", $2, $3, $4, $5 }
+    $1 == "compiler" { printf "%-22s %s\n", $2, $3 }
+    $1 == "os"       { printf "%-22s %s %s\n", "build OS", $2, $3 }'

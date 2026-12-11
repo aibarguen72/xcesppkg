@@ -29,9 +29,9 @@ OUT="${XCESP_DEBIAN_OUT:-$PKGDIR/xcespkg-debian-$VERSION.tar.gz}"
 command -v podman >/dev/null || { echo "podman is required" >&2; exit 1; }
 
 echo "==> builder image"
-if ! podman image exists "$IMAGE"; then
-    podman build -t "$IMAGE" -f "$PKGDIR/debian/Dockerfile" "$PKGDIR/debian"
-fi
+# Always (cached) rebuild on a freshly pulled base: a builder kept forever
+# links a stale static libcrypt into the binaries (1.0.10, SBOM).
+podman build --pull=always -t "$IMAGE" -f "$PKGDIR/debian/Dockerfile" "$PKGDIR/debian"
 
 echo "==> source copy in $WORK/src"
 mkdir -p "$WORK/src"
@@ -60,7 +60,11 @@ install -m 0755 "$WORK/src/xcesppkg/bin/xcesp-ip" "$D/bin/xcesp-ip"
 glibc=$(objdump -T "$D"/bin/* 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)
 {
     head -1 "$D/VERSION" | sed 's/$/ (debian 13 x86_64)/'
-    tail -n +2 "$D/VERSION"
+    # the x86_64 tarball's "Built with" section describes the Fedora host:
+    # replace it with the builder container's (where the binaries were linked)
+    tail -n +2 "$D/VERSION" | sed '/^Built with/,$d'
+    podman run --rm -v "$PKGDIR/scripts:/s:ro,Z" "$IMAGE" sh /s/xcesp-buildinfo \
+        | sh "$PKGDIR/scripts/xcesp-buildinfo-fmt"
     echo ""
     echo "Binaries built in debian:trixie (needs ${glibc:-GLIBC ?}); no NETCONF (no sysrepo on Debian 13)."
 } > "$D/VERSION.new"

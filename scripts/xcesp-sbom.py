@@ -74,7 +74,8 @@ def run_collect(args):
         cmd = ['podman', 'run', '--rm', '--network=none', '--entrypoint', '/bin/sh',
                args.target, '-c', COLLECT]
     elif args.ssh:
-        cmd = ['ssh', args.ssh, 'sh', '-s']
+        cmd = ['ssh'] + [o for opt in (args.ssh_opt or []) for o in ('-o', opt)] \
+              + [args.ssh] + (['sudo', '-n'] if args.ssh_sudo else []) + ['sh', '-s']
     else:
         cmd = ['sh', '-s']
     out = subprocess.run(cmd, input=COLLECT if cmd[-1] == '-s' else None,
@@ -124,6 +125,11 @@ def main():
     ap.add_argument('mode', choices=['image', 'host'])
     ap.add_argument('target', nargs='?', help='image reference (image mode)')
     ap.add_argument('--ssh', help='user@host to collect from (host mode)')
+    ap.add_argument('--ssh-sudo', action='store_true',
+                    help='collect as root (sudo -n) on the ssh target: the XCESP venv is not\n'
+                         'readable by other users')
+    ap.add_argument('--ssh-opt', action='append', metavar='OPT',
+                    help='ssh -o option, repeatable (e.g. Port=2222)')
     ap.add_argument('--deliverable', required=True,
                     help='e.g. xcesp-x86_64, xcesp-modem-arm64, xcesp-installer-amd64')
     ap.add_argument('--version', required=True, help='deliverable version, e.g. 1.0.9-s1')
@@ -190,6 +196,21 @@ def main():
              'purl': 'pkg:generic/fec.c',
              'properties': [prop('xcesp:origin', 'vendored-source'),
                             prop('xcesp:linked-into', 'xcespproc')]})
+
+    # Third-party code linked statically into the binaries, from the VERSION
+    # file's "Built with" section (scripts/xcesp-buildinfo, 1.0.10+).
+    bos = re.search(r'^build OS\s+(\S+)\s+(\S*)', vtext, re.M)
+    bos_id, bos_ver = (bos.group(1), bos.group(2)) if bos else ('', '')
+    for m in re.finditer(r'^(\S+\.a)\s+(\S+)\s+(\S+)\s+\((rpm|deb), static\)', vtext, re.M):
+        archive, pkg, ver, kind = m.groups()
+        ns = bos_id or ('fedora' if kind == 'rpm' else 'debian')
+        q = f'?distro={bos_id}-{bos_ver}' if bos_id else ''
+        purl = f'pkg:{kind}/{ns}/{pkg}@{ver}{q}'
+        add({'type': 'library', 'bom-ref': purl, 'name': pkg, 'version': ver, 'purl': purl,
+             'description': f'{archive}, statically linked into xcespserver and xcespcli',
+             'properties': [prop('xcesp:origin', 'static-build'),
+                            prop('xcesp:linked-into', 'xcespserver,xcespcli'),
+                            prop('xcesp:build-os', f'{bos_id} {bos_ver}'.strip())]})
 
     # OS packages.  A package whose installed version comes from a
     # third-party apt repository (FRR from deb.frrouting.org, with libyang)
