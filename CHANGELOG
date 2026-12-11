@@ -1,5 +1,19 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- Fleet key (1.1.1): shipped `xcespserver.ini` `[SECRETS] KEY_SOURCE =
+  managed`, `KEYS_DIR = /var/lib/xcesp/keys` (upgrades keep their ini:
+  `machine-id` there counts as managed).  xcesp-activate gives a key placed
+  by root the ownership xcespserver needs (xcesp, dir 0750, files 0640) and
+  logs the mode (no key / fleet / lab), never the key.  Container: a
+  `fleet.key` in the cfg volume (content = key, or the lab word PASS) becomes
+  the instance's active secrets key on start and is removed from cfg; a
+  different active key moves to previous/.  xcesp-swarm: seed file
+  `fleet.key` (mode 0600 in cfg until the start); `reset` keeps lib/keys like
+  the SSH host keys; `reset --soft` installs the seed's key with
+  `secrets-key install` (or `lab`) before the seed config.
+
 ## 1.1.1-dev18
 
 - Bundles xcespserver 1.1.1-dev10, xcespcli 1.1.1-dev9, xcespproc 1.1.1-dev8

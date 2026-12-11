@@ -3401,9 +3401,28 @@ if [ -f "$FLEET_KEY" ]; then
             log "  fixed ownership on $FLEET_KEY (now root:xcesp)"
         fi
     fi
-    log "  fleet.key present (cross-machine secret portability available)"
-else
-    log "  fleet.key absent (machine-id mode — per-router secrets)"
+    log "  fleet.key present (legacy KEY_SOURCE file list)"
+fi
+
+# 1.1.1 — managed key slot (`secrets-key`, KEY_SOURCE = managed).  xcespserver
+# creates /var/lib/xcesp/keys itself; a key placed by root (xcesp-swarm seed,
+# manual copy) gets the ownership xcespserver needs: dir 0750, files 0640,
+# owner xcesp.  Never logs key content, only the mode.
+KEYS_DIR=/var/lib/xcesp/keys
+if [ -d "$KEYS_DIR" ]; then
+    chown -R "$XCESP_USER:$XCESP_GROUP" "$KEYS_DIR" 2>/dev/null || true
+    chmod 0750 "$KEYS_DIR" 2>/dev/null || true
+    [ -d "$KEYS_DIR/previous" ] && chmod 0750 "$KEYS_DIR/previous" 2>/dev/null
+    find "$KEYS_DIR" -type f -exec chmod 0640 {} + 2>/dev/null || true
+    if [ -s "$KEYS_DIR/active.key" ]; then
+        if [ "$(head -n1 "$KEYS_DIR/active.key")" = "PASS" ]; then
+            log "  secrets key: lab (testing only)"
+        else
+            log "  secrets key: fleet key installed"
+        fi
+    else
+        log "  secrets key: machine-id (no key installed)"
+    fi
 fi
 
 # ---------------------------------------------------------------------------

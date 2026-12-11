@@ -70,6 +70,27 @@ mkdir -p /etc/ssh/sshd_config.d
     for t in ed25519 ecdsa rsa; do echo "HostKey $SSHKEYS/ssh_host_${t}_key"; done
 } > /etc/ssh/sshd_config.d/10-xcesp-ctr.conf
 
+# 1.1.1 fleet key: a key file put into the cfg volume (xcesp-swarm seed
+# `fleet.key`; content = the key, or the lab word PASS) becomes the active
+# secrets key of this instance, and is removed from cfg.  A different active
+# key moves to previous/ (decrypt only), as `secrets-key install` does.
+SEEDKEY=/var/xcesp/cfg/fleet.key
+if [ -s "$SEEDKEY" ]; then
+    KD=/var/lib/xcesp/keys
+    install -d -m 0750 -o "$XUSER" -g "$XGROUP" "$KD" "$KD/previous"
+    new=$(head -n1 "$SEEDKEY" | tr -d '\r\n')
+    if [ -s "$KD/active.key" ] && [ "$(head -n1 "$KD/active.key")" != "$new" ]; then
+        kid=$(head -n1 "$KD/active.key" | tr -d '\n' | openssl dgst -sha256 -r | cut -c1-8)
+        mv "$KD/active.key" "$KD/previous/$kid.key"
+    fi
+    printf '%s\n' "$new" > "$KD/active.key"
+    chown "$XUSER:$XGROUP" "$KD"/active.key "$KD"/previous/*.key 2>/dev/null
+    chmod 0640 "$KD"/active.key "$KD"/previous/*.key 2>/dev/null
+    rm -f "$SEEDKEY"
+    [ "$new" = "PASS" ] && log "secrets key: lab key from the seed" \
+                        || log "secrets key: fleet key from the seed"
+fi
+
 mkdir -p /var/xcesp/dsk /var/xcesp/log
 chown -R "$XUSER:$XGROUP" /var/xcesp/dsk /var/xcesp/log
 chown root:"$XGROUP" /var/xcesp/cfg /var/lib/xcesp

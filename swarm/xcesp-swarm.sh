@@ -372,6 +372,8 @@ seed_cfg() {
         f="$cfg/${rel#./}"
         mkdir -p "$(dirname "$f")"
         render_seed "$i" "$src/$rel" > "$f"
+        # 1.1.1 fleet key: the entrypoint moves it into lib/keys on start.
+        [ "$rel" = "./fleet.key" ] && chmod 0600 "$f"
     done
     echo "seeded cfg from $src"
 }
@@ -640,7 +642,8 @@ wait_up() {
 }
 
 # Container path (contract §3): stop, wipe cfg + the config-derived state in
-# lib (kept: instance-machine-id = licence identity, ssh/ = host keys), restore
+# lib (kept: instance-machine-id = licence identity, ssh/ = host keys,
+# keys/ = secrets key, 1.1.1; a seed fleet.key replaces it), restore
 # the image defaults, seed, set LICENSE_ENFORCE, start.  dsk/ and log/ stay.
 reset_hard() {
     local i="$1" img="$2" st c
@@ -648,7 +651,7 @@ reset_hard() {
     "$ENGINE" stop -t 40 "$c" >/dev/null
     as_ns find "$st/cfg" -mindepth 1 -delete
     as_ns find "$st/lib" -mindepth 1 -maxdepth 1 ! -name instance-machine-id ! -name ssh \
-        -exec rm -rf {} +
+        ! -name keys -exec rm -rf {} +
     # lib defaults with their owners (xcesp): tar inside the namespace.
     image_defaults "$img" lib | as_ns tar --numeric-owner -xpf - -C "$st/lib"
     seed_cfg "$i" "$st/cfg" "$img" >/dev/null
@@ -682,6 +685,20 @@ reset_soft() {
     local rc=0
     out=$("$ENGINE" exec "$c" xcespcli -c confirm 2>&1) || rc=$?
     [ "$rc" = 0 ] || [ "$rc" = 4 ] || { echo "confirm: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
+    # 1.1.1 fleet key: the seed's key first, so the seed config's secrets
+    # are encrypted with it ("already the active key" is fine).
+    if [ -n "$src" ] && [ -s "$src/fleet.key" ]; then
+        rc=0
+        if [ "$(head -n1 "$src/fleet.key" | tr -d '\r')" = "PASS" ]; then
+            out=$("$ENGINE" exec "$c" xcespcli -c "secrets-key lab" 2>&1) || rc=$?
+        else
+            out=$(head -n1 "$src/fleet.key" | "$ENGINE" exec -i "$c" xcespcli -c "secrets-key install" 2>&1) || rc=$?
+        fi
+        if [ "$rc" != 0 ] && ! grep -q "already the active key" <<< "$out"; then
+            echo "secrets-key: $(echo "$out" | tr '\n' ' ')" >&2; return 1
+        fi
+        rc=0
+    fi
     out=$(printf '%s\n' "$conf" | "$ENGINE" exec -i "$c" xcespcli --replace-config - 2>&1) \
         || { echo "replace-config: $(echo "$out" | tr '\n' ' ')" >&2; return 1; }
     out=$("$ENGINE" exec "$c" xcespcli -c save 2>&1) \
