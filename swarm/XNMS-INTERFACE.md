@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.1, 2026-12-08; for xNMS review)
+# XCESP ↔ xNMS interface agreement (version 4.2, 2026-12-11; for xNMS review)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -130,6 +130,13 @@ after 1.1.1-dev16): commands that ask "Continue? [y/N]" take a trailing
 works without a terminal. A question that is not answered `y` / `yes`
 (also no input) prints `cancelled` and exits **1** (was 0); an unknown
 extra word exits 2 (§2).
+
+**Changes in version 4.2** (fleet key, owner decision 2026-12-11; built on
+`next`, ships in the xcesppkg pre-release after 1.1.1-dev18): secrets are
+stored `${enc:v2:<key-id>:…}` and a fleet key makes a config portable
+between nodes that hold it. New command `secrets-key` (role 1), status keys
+`server/secrets/*`, seed file `fleet.key`, and the error a twin returns for
+a backup whose key it lacks (§6.5). `reset` keeps the device's key (§3).
 
 ## 0. Baseline
 
@@ -552,7 +559,8 @@ seconds; that wait is **not** part of `seconds` and is bounded on its own,
 so one call takes at most twice `--timeout`.
 
 The reset **keeps** the container, the identity (hostname, mgmt IP, MACs),
-the SSH host keys (`lib/ssh/`), `instance-machine-id` (the licence identity)
+the SSH host keys (`lib/ssh/`), `instance-machine-id` (the licence identity),
+the secrets key (`lib/keys/`, 4.2; a seed `fleet.key` replaces it, §6.5)
 and `dsk/`, `log/`. Licence codes are configuration: they come from the
 seed like everything else. Resets of one device are serialised (a lock per
 device).
@@ -1017,6 +1025,68 @@ from the XNMS1 run. Further limits:
 * Each device is a privileged container with its own FRR, charon and
   xcespproc. Measuring memory per device on XNMS1 is the first test after
   SSH lands.
+
+### 6.5 Secrets and the fleet key (4.2)
+
+**Format.** Every secret of a config (aaa keys, SNMP communities, IPsec
+PSKs, NTP and 802.1X keys) is stored `${enc:v2:<kid>:<b64>}`; `<kid>` = the
+first 8 hex of sha256(key). A node decrypts a value only with the key its
+kid names. 1.0.x values `${enc:v1:<b64>}` are still read; every value a
+1.1.1 node writes is v2. xNMS treats the values as opaque strings: it never
+decrypts or builds them.
+
+**Key modes** (per node): `machine-id` (default, a per-node key: a config
+moves to another node only with its secrets re-entered), `fleet` (key
+installed with `secrets-key install`: the config of any node with that key
+applies to any other), `lab` (the fixed word `PASS`, the same on every
+node: sandbox swarms only, no protection).
+
+**Commands** (§2 rules; role 1 except `show`):
+
+| Command | Effect | Exit |
+|---|---|---|
+| `ssh <node> secrets-key install < fleet.key` | First line of stdin = the key (>= 32 chars). Active key = it; the old one becomes a previous key (decrypt only); running and startup re-encrypted at once (the saved state does not change). | 0; 1 = refused (`error: …` on stderr: key too short, `key <kid> is already the active key`, timer-commit pending, legacy key list) |
+| `secrets-key lab` / `secrets-key remove` | Same, with the lab key / back to machine-id. | 0 / 1 |
+| `secrets-key retire <kid>\|all` | Delete a previous key. Refused while the running, startup or commit-history configs use it. | 0 / 1 |
+| `show secrets-key` | Mode, active key, previous keys, kids used by running / startup. | 0 |
+| bad syntax | usage on stderr | 2 |
+
+The key is never on a command line, in a reply or in a log.
+
+**Status keys** (§2.2): `server/secrets/mode` (`machine-id` \| `fleet` \|
+`lab`), `fingerprint` (kid of the active key; empty in machine-id mode),
+`previous` (kids, comma-separated), `undecryptable` (count of running-config
+secrets no installed key decrypts). xNMS can check that a node belongs to a
+fleet by comparing `fingerprint` with the kid of the fleet's key, without
+reading the key.
+
+**Twins from field backups (§6.2).** A backup's secrets name the field
+node's kid. The twin must hold that key, else `--replace-config` /
+`--merge-config` is refused (§2.1 error lines); the error names each secret
+and the kid it needs:
+
+```text
+<config path> (key <kid>): encrypted value cannot be decrypted on this node (installed keys: <kids>); re-enter it or install the key it was encrypted with (secrets-key install)
+```
+
+So for a fleet that uses a fleet key, the twin gets the same key: the
+replica transform leaves the secrets unchanged. A field node in
+machine-id mode has a key no twin can have: its secrets must be re-entered
+(the replica transform replaces them) or the field node moves to a fleet
+key first.
+
+**Seed file `fleet.key`** (xcesp-swarm). A seed directory may hold
+`fleet.key` (first line = the key, or `PASS` for the lab key):
+
+* container path (`up` of a new device, `reset`): the device installs it as
+  its active key at start (the old key becomes a previous key) and deletes
+  the file from `cfg/`. Without a seed `fleet.key`, `reset` keeps the
+  device's key.
+* `reset --soft`: `secrets-key install` (or `lab`) runs before
+  `--replace-config`; "already the active key" counts as success.
+
+The seed holds the key in clear (mode 0600 in the device's `cfg/` until the
+start): protect `/etc/xcesp-swarm/seeds/` like the xNMS SSH key.
 
 ## 7. Health states (stable, used by `status`, `monitor`, `health`)
 

@@ -2,6 +2,9 @@
 
 ## unreleased (next)
 
+- swarm/XNMS-INTERFACE.md version 4.2: §6.5 secrets and the fleet key
+  (`${enc:v2:<kid>:…}`, `secrets-key`, `server/secrets/*` status keys, twins
+  from field backups, seed file `fleet.key`); `reset` keeps `lib/keys/`.
 - Fleet key (1.1.1): shipped `xcespserver.ini` `[SECRETS] KEY_SOURCE =
   managed`, `KEYS_DIR = /var/lib/xcesp/keys` (upgrades keep their ini:
   `machine-id` there counts as managed).  xcesp-activate gives a key placed
