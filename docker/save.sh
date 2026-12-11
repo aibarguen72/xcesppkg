@@ -10,6 +10,7 @@ DOCKER_DIR="$(cd "$(dirname "$0")" && pwd)"
 PKG_DIR="$(cd "$DOCKER_DIR/.." && pwd)"
 
 VERSION=$(grep '^PRJVERSION' "$PKG_DIR/PROJECT" | awk -F':=' '{print $2}' | tr -d ' ')
+VERSION="${XCESP_CTR_TAG:-$VERSION}"
 TAG="xcesp-modem:${VERSION}-arm64"
 OUT="$DOCKER_DIR/xcesp-modem-${VERSION}-arm64.tar"
 

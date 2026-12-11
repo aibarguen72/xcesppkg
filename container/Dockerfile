@@ -29,8 +29,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
         > /etc/apt/sources.list.d/frr.list
 
 # Runtime packages: what install.sh would pull on a Debian host plus the
-# routing / service daemons XCESP drives.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# routing / service daemons XCESP drives.  `apt-get upgrade` first: the
+# base image lags trixie-security (seen 2026-12-11, xcybsec: the 1.0.9
+# image missed glibc and dbus fixes), and build.sh pulls the base fresh.
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
         libsodium23 libsnmp40t64 libcrypt1 snmpd snmp \
         python3 python3-venv \
         frr frr-pythontools strongswan-swanctl strongswan-charon \

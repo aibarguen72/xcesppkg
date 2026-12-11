@@ -371,6 +371,22 @@
   install stopped on a "Cannot access repository" note until Continue was
   pressed.  `late.sh` adds the `trixie-security` source to the installed
   system's `/etc/apt/sources.list`, so security updates still come with apt.
+- Container images take every published security fix: both Dockerfiles run
+  `apt-get upgrade` (Ubuntu phased updates included) and `container/build.sh`
+  / `docker/build.sh` pull the base image fresh (`--pull=always`).  xcybsec
+  found the 1.0.9 images missing fixes the base images had already published
+  (x86_64: glibc, dbus; modem: 27 high CVEs in openssl, glibc, krb5, ...).
+  `XCESP_CTR_TAG=<ver>-sN` (build.sh, docker/save.sh) rebuilds the images of
+  a released tarball as a security rebuild: 1.0.9-s1 images built 2026-12-11.
+- Modem image: `ldconfig` works again.  The restore after the qemu divert
+  tried `ldconfig.REAL` (Ubuntu's file is `ldconfig.real`) and then left
+  `/usr/sbin/ldconfig` as a symlink to itself (merged /usr); its `||` also
+  let a failed apt step pass as a successful build.
+- New `scripts/xcesp-sbom.py`: CycloneDX 1.6 SBOM of a deliverable, read
+  from the installed image or system (dpkg packages with source package,
+  supplier and licence; venv Python packages; xcespweb npm dependencies;
+  XCESP components with SHA-512), attached to every release as
+  `sbom-<deliverable>-<ver>.cdx.json` (EU CRA; format agreed with xcybsec).
 
 ## 1.0.9
 
