@@ -1,5 +1,19 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev18
+
+- Bundles xcespserver 1.1.1-dev10, xcespcli 1.1.1-dev9, xcespproc 1.1.1-dev8
+  (xcesp-on-xc 1.1.1-dev5), xcespwdog 1.0.2, xcespweb 1.1.1-dev2: voice
+  analog multipoint for TDM crossconnect voice services.  `analog-mode
+  fxo-fxs` (PBX lines to telephones: ring, answer, preferred PBX with
+  failover on `oos cas-value F`, ring hang) and `fxs-fxs` (two telephone
+  groups: ringback tone us / eu, ring during call off / reminder /
+  continuous); ring cadence for both; `xc-endpoint tx-cas-fixed` (e.g.
+  `-101`); `xc-endpoint-oos cas-pattern` value form (`cas-value`,
+  `cas-mask`, `cas-hold-ms`); commit checks and `show xc-service` lines for
+  all of it.  Documentation: new page TDM Crossconnect / Voice multipoint
+  services.  x86_64 only.
+
 ## 1.1.1-dev17
 
 - Bundles xcespserver 1.1.1-dev9, xcespcli 1.1.1-dev8, xcespproc 1.1.1-dev7
