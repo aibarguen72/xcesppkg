@@ -41,7 +41,7 @@ RUN apt-get update && apt-get upgrade -y \
         isc-dhcp-client dnsmasq-base chrony hostapd wpasupplicant \
         libopus0 libspandsp2t64 libspeexdsp1 \
         tcpdump curl ca-certificates iputils-ping ethtool bridge-utils \
-    && rm -rf /var/lib/apt/lists/* \
+    && find /var/lib/apt/lists -type f ! -name '*frrouting*_Packages*' -delete \
     && dpkg-query -W -f='${Version}' frr | grep -q '^10\.7\.' \
     || { echo "FRR is not 10.7.x (FRR repository not used?)" >&2; exit 1; }
 
