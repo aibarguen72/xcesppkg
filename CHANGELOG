@@ -1,7 +1,16 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.1.1-dev19
 
+- Bundles xcespserver 1.1.1-dev11, xcespcli 1.1.1-dev10, xcespproc 1.1.1-dev8,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev2: fleet key.  Secrets are stored
+  `${enc:v2:<key-id>:…}` and decrypted only with the key their id names
+  (`${enc:v1:…}` still read); `secrets-key install | lab | remove | retire`
+  and `show secrets-key` (role 1 for changes) manage the key and re-encrypt
+  the running and startup configs at once; status keys `server/secrets/mode`
+  / `fingerprint` / `previous`; a secret no installed key decrypts is refused
+  at commit with the key id it needs.  Documentation: new page Managing
+  XCESP / Secret encryption keys (also in the MODEM set).  x86_64 only.
 - swarm/XNMS-INTERFACE.md version 4.2: §6.5 secrets and the fleet key
   (`${enc:v2:<kid>:…}`, `secrets-key`, `server/secrets/*` status keys, twins
   from field backups, seed file `fleet.key`); `reset` keeps `lib/keys/`.
@@ -16,6 +25,11 @@
   `fleet.key` (mode 0600 in cfg until the start); `reset` keeps lib/keys like
   the SSH host keys; `reset --soft` installs the seed's key with
   `secrets-key install` (or `lab`) before the seed config.
+  A new state directory whose `cfg/` holds only `fleet.key` still gets the
+  default configuration (the seed key does not count as existing config).
+  Container image `xcesp:1.1.1-dev19` checked: apt lists hold only the
+  frrouting `Packages` file, no SSH host keys in the image; fleet.key seed,
+  restart and second-key replacement tested rootless.
 
 ## 1.1.1-dev18
 

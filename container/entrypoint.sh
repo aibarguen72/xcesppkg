@@ -35,7 +35,8 @@ chmod 0750 /run/xcesp
 seed() {   # $1 = live dir, $2 = default copy in the image
     local dst="$1" src="$2"
     mkdir -p "$dst"
-    if [ -d "$src" ] && [ -z "$(ls -A "$dst" 2>/dev/null)" ]; then
+    # A seed fleet.key alone (1.1.1, see below) does not make cfg non-empty.
+    if [ -d "$src" ] && [ -z "$(ls -A "$dst" 2>/dev/null | grep -vx 'fleet.key')" ]; then
         cp -a "$src/." "$dst/"
         log "new instance: seeded $dst"
     fi
