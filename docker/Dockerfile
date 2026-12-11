@@ -38,13 +38,29 @@ ENV DEBIAN_FRONTEND=noninteractive
 # line so the container still has a working one at runtime, then let
 # the base image's already-generated /etc/ld.so.cache do the lookup
 # work for us.
-RUN ln -sf /bin/true /usr/sbin/ldconfig \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends libsodium23 python3 \
-    && rm -rf /var/lib/apt/lists/* \
-    && rm /usr/sbin/ldconfig \
-    && cp /usr/sbin/ldconfig.REAL /usr/sbin/ldconfig 2>/dev/null \
-       || ln -s /sbin/ldconfig /usr/sbin/ldconfig
+#
+# `apt-get upgrade` (inside the ldconfig divert): ubuntu:22.04 lags the
+# security pocket (xcybsec 2026-12-11: 27 high CVEs with published fixes in
+# the 1.0.9 image).  Phased updates are taken too, so a rebuild gets every
+# published fix, not a random subset.
+#
+# Restore: put the saved ldconfig back unless a libc-bin upgrade already
+# installed a new one over the divert.  (Up to 1.0.9 the restore tried
+# ldconfig.REAL — Ubuntu's is ldconfig.real — and fell back to
+# `ln -s /sbin/ldconfig /usr/sbin/ldconfig`, a symlink to itself on merged
+# /usr: the image had no working ldconfig.  Its `||` also let an apt failure
+# pass as a successful build.)
+RUN set -e; cp -a /usr/sbin/ldconfig /tmp/ldconfig.orig; \
+    ln -sf /bin/true /usr/sbin/ldconfig; \
+    apt-get update; \
+    apt-get upgrade -y -o APT::Get::Always-Include-Phased-Updates=true; \
+    apt-get install -y --no-install-recommends libsodium23 python3; \
+    rm -rf /var/lib/apt/lists/*; \
+    if [ "$(readlink /usr/sbin/ldconfig)" = /bin/true ]; then \
+        rm /usr/sbin/ldconfig; cp -a /tmp/ldconfig.orig /usr/sbin/ldconfig; \
+    fi; \
+    rm -f /tmp/ldconfig.orig; \
+    test -f /usr/sbin/ldconfig && test -x /usr/sbin/ldconfig.real
 
 # Unpack the xcesppkg into standard paths.  The tarball's layout
 # already matches /var/xcesp — copy only the pieces the container

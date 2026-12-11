@@ -24,7 +24,7 @@ NAME="$(basename "$TARBALL")"
 cp "$TARBALL" "$CTR_DIR/$NAME"
 trap 'rm -f "$CTR_DIR/$NAME"' EXIT
 echo "==> building $TAG from $NAME"
-podman build --build-arg "XCESPPKG_TARBALL=$NAME" -t "$TAG" "$CTR_DIR"
+podman build --pull=always --build-arg "XCESPPKG_TARBALL=$NAME" -t "$TAG" "$CTR_DIR"
 podman images --filter "reference=$TAG"
 
 if [ "$SAVE" = 1 ]; then

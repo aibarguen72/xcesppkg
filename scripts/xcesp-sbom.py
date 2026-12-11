@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""xcesp-sbom.py: CycloneDX 1.6 SBOM for an XCESP deliverable.
+
+Reads what is really installed on the target (a container image, a host
+reached over ssh, or this host), not what the build files ask for:
+
+  * the OS packages (dpkg: Debian / Ubuntu), with their source package,
+    maintainer (= supplier) and licence where the copyright file is
+    machine-readable;
+  * the Python packages in the XCESP venv (/var/xcesp/venv);
+  * XCESP's own components and their versions (from the package
+    tarball's VERSION file) plus the SHA-512 of the installed binaries;
+  * third-party code compiled into XCESP (fec.c) and the web interface's
+    npm dependencies (from the xcespweb package-lock.json, when given).
+
+Output: CycloneDX 1.6 JSON with purls (pkg:deb, pkg:pypi, pkg:npm),
+the format agreed with xcybsec (xcybsec docs/contract.md) and accepted by
+the EU CRA / BSI TR-03183-2 guidance (CycloneDX >= 1.5).
+
+  xcesp-sbom.py image xcesp:1.0.9-s1 --deliverable xcesp-x86_64 \\
+      --version 1.0.9-s1 --tarball xcespkg-debian-1.0.9.tar.gz \\
+      --npm-lock ../xcespweb/xcespweb/frontend/package-lock.json \\
+      -o sbom-xcesp-x86_64-1.0.9-s1.cdx.json
+  xcesp-sbom.py host --ssh xcespadmin@vm ...   (an ISO test install)
+
+Standard library only.
+"""
+import argparse
+import base64
+import datetime
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tarfile
+import uuid
+
+# Runs on the target with /bin/sh; prints tagged sections.
+COLLECT = r'''
+echo '@@OS'; cat /etc/os-release
+echo '@@DPKG'
+dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\t${Maintainer}\n' 2>/dev/null
+echo '@@LICENSES'
+for f in /usr/share/doc/*/copyright; do
+    p=${f#/usr/share/doc/}; p=${p%/copyright}
+    head -1 "$f" 2>/dev/null | grep -q 'copyright-format' || continue
+    l=$(awk '/^Files: *\*[[:space:]]*$/{f=1;next} f&&/^License:/{sub(/^License: */,"");print;exit}' "$f")
+    [ -n "$l" ] && printf '%s\t%s\n' "$p" "$l"
+done
+echo '@@PIP'
+[ -x /var/xcesp/venv/bin/python ] && /var/xcesp/venv/bin/python -m pip list --format json 2>/dev/null
+echo
+echo '@@VERSION'; cat /var/xcesp/mainsw/VERSION 2>/dev/null
+echo '@@HASH'
+for b in /usr/bin/xcespserver /usr/bin/xcespproc /usr/bin/xcespwdog /usr/bin/xcespcli \
+         /usr/lib/xcesp/xcesp-ip /var/xcesp/mainsw/bin/*; do
+    [ -f "$b" ] && sha512sum "$b"
+done
+echo '@@END'
+'''
+
+
+def run_collect(args):
+    if args.mode == 'image':
+        cmd = ['podman', 'run', '--rm', '--network=none', '--entrypoint', '/bin/sh',
+               args.target, '-c', COLLECT]
+    elif args.ssh:
+        cmd = ['ssh', args.ssh, 'sh', '-s']
+    else:
+        cmd = ['sh', '-s']
+    out = subprocess.run(cmd, input=COLLECT if cmd[-1] == '-s' else None,
+                         capture_output=True, text=True, check=True).stdout
+    sec, cur = {}, None
+    for line in out.splitlines():
+        if line.startswith('@@'):
+            cur = line[2:]
+            sec[cur] = []
+        elif cur:
+            sec[cur].append(line)
+    return sec
+
+
+def image_info(image):
+    out = subprocess.run(['podman', 'image', 'inspect', image], capture_output=True,
+                         text=True, check=True).stdout
+    i = json.loads(out)[0]
+    return {'id': i.get('Id', ''), 'digest': i.get('Digest', ''),
+            'arch': i.get('Architecture', ''), 'created': i.get('Created', '')}
+
+
+def tarball_version(path):
+    """Component versions from the XCESPKG tarball's VERSION file."""
+    with tarfile.open(path) as t:
+        for m in t.getmembers():
+            if m.name.count('/') == 1 and m.name.endswith('/VERSION'):
+                return t.extractfile(m).read().decode()
+    return ''
+
+
+def parse_components(text):
+    comps = []
+    for line in text.splitlines():
+        m = re.match(r'^(xcesp[\w-]*)\s+(\d[\w.\-+~]*)\s*$', line)
+        if m:
+            comps.append((m.group(1), m.group(2)))
+    return comps
+
+
+def prop(name, value):
+    return {'name': name, 'value': value}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('mode', choices=['image', 'host'])
+    ap.add_argument('target', nargs='?', help='image reference (image mode)')
+    ap.add_argument('--ssh', help='user@host to collect from (host mode)')
+    ap.add_argument('--deliverable', required=True,
+                    help='e.g. xcesp-x86_64, xcesp-modem-arm64, xcesp-installer-amd64')
+    ap.add_argument('--version', required=True, help='deliverable version, e.g. 1.0.9-s1')
+    ap.add_argument('--tarball', help='XCESPKG tarball the target was built from')
+    ap.add_argument('--npm-lock', help='xcespweb frontend package-lock.json')
+    ap.add_argument('--supplier', default='XCESP',
+                    help='manufacturer name written as supplier of XCESP components')
+    ap.add_argument('-o', '--output', required=True)
+    args = ap.parse_args()
+    if args.mode == 'image' and not args.target:
+        ap.error('image mode needs an image reference')
+
+    sec = run_collect(args)
+    osr = dict(l.split('=', 1) for l in sec.get('OS', []) if '=' in l)
+    osr = {k: v.strip('"') for k, v in osr.items()}
+    distro_id = osr.get('ID', 'debian')                     # debian | ubuntu
+    distro = f"{distro_id}-{osr.get('VERSION_ID', '')}"
+    licenses = dict(l.split('\t', 1) for l in sec.get('LICENSES', []) if '\t' in l)
+    supplier = {'name': args.supplier}
+
+    root_ref = f'{args.deliverable}@{args.version}'
+    components, refs = [], []
+
+    def add(c):
+        if c['bom-ref'] in refs:        # bom-ref must be unique (nested npm copies)
+            return
+        components.append(c)
+        refs.append(c['bom-ref'])
+
+    # XCESP's own components (versions from the tarball VERSION file when
+    # given, else from the installed copy).
+    vtext = tarball_version(args.tarball) if args.tarball else '\n'.join(sec.get('VERSION', []))
+    hashes = {}
+    for l in sec.get('HASH', []):
+        h, _, path = l.partition('  ')
+        hashes.setdefault(path.rsplit('/', 1)[-1], (h, path))
+    for name, ver in parse_components(vtext):
+        c = {'type': 'application' if name in ('xcespserver', 'xcespproc', 'xcespwdog',
+                                                  'xcespcli', 'xcespweb', 'xcesp-l2tpv3d')
+             else 'library',
+             'bom-ref': f'pkg:generic/xcesp/{name}@{ver}', 'name': name, 'version': ver,
+             'supplier': supplier, 'purl': f'pkg:generic/xcesp/{name}@{ver}',
+             'properties': [prop('xcesp:origin', 'xcesp')]}
+        if name in hashes:
+            c['hashes'] = [{'alg': 'SHA-512', 'content': hashes[name][0]}]
+            c['properties'].append(prop('xcesp:installed-path', hashes[name][1]))
+        add(c)
+    if 'xcesp-ip' in hashes:
+        h, path = hashes['xcesp-ip']
+        m = re.search(r'XCESPKG\s+(\S+)', vtext)     # built by xcesppkg itself
+        kv = m.group(1) if m else args.version
+        add({'type': 'application', 'bom-ref': f'pkg:generic/xcesp/xcesp-ip@{kv}',
+             'name': 'xcesp-ip', 'version': kv, 'supplier': supplier,
+             'purl': f'pkg:generic/xcesp/xcesp-ip@{kv}',
+             'hashes': [{'alg': 'SHA-512', 'content': h}],
+             'properties': [prop('xcesp:origin', 'xcesp'), prop('xcesp:installed-path', path)]})
+    if any(n == 'xcesp-on-pw' for n, _ in parse_components(vtext)):
+        add({'type': 'library', 'bom-ref': 'pkg:generic/fec.c', 'name': 'fec.c',
+             'description': 'Reed-Solomon FEC (L. Rizzo, A. Knaff), compiled into xcespproc',
+             'licenses': [{'license': {'name': 'BSD-style (see licenses/fec.c-LICENSE)'}}],
+             'purl': 'pkg:generic/fec.c',
+             'properties': [prop('xcesp:origin', 'vendored-source'),
+                            prop('xcesp:linked-into', 'xcespproc')]})
+
+    # OS packages.
+    for l in sec.get('DPKG', []):
+        f = l.split('\t')
+        if len(f) < 6 or not f[0]:
+            continue
+        name, ver, arch, src, srcver, maint = f[:6]
+        purl = f'pkg:deb/{distro_id}/{name}@{ver}?arch={arch}&distro={distro}'
+        c = {'type': 'library', 'bom-ref': purl, 'name': name, 'version': ver, 'purl': purl,
+             'supplier': {'name': maint or distro_id},
+             'properties': [prop('deb:source', src or name),
+                            prop('deb:source_version', srcver or ver),
+                            prop('xcesp:origin', 'frrouting' if 'frrouting' in maint.lower()
+                                 else distro_id)]}
+        if name in licenses:
+            c['licenses'] = [{'license': {'name': licenses[name]}}]
+        add(c)
+
+    # Python venv.
+    pip_txt = '\n'.join(sec.get('PIP', [])).strip()
+    xcesp_wheels = {'xcesppy', 'xcespweb', 'xcesp-l2tpv3d', 'xcesp_l2tpv3d'}
+    for p in (json.loads(pip_txt) if pip_txt else []):
+        n = p['name'].lower().replace('_', '-')
+        if n in xcesp_wheels:
+            continue
+        purl = f"pkg:pypi/{n}@{p['version']}"
+        add({'type': 'library', 'bom-ref': purl, 'name': n, 'version': p['version'],
+             'purl': purl, 'properties': [prop('xcesp:origin', 'pypi'),
+                                          prop('xcesp:installed-path', '/var/xcesp/venv')]})
+
+    # Web interface npm dependencies (bundled into web/dist by vite).
+    if args.npm_lock:
+        lock = json.load(open(args.npm_lock))
+        for path, p in sorted(lock.get('packages', {}).items()):
+            if not path or p.get('dev') or 'version' not in p:
+                continue
+            n = path.split('node_modules/')[-1]
+            purl = f"pkg:npm/{n.replace('@', '%40')}@{p['version']}"
+            c = {'type': 'library', 'bom-ref': purl, 'name': n, 'version': p['version'],
+                 'purl': purl, 'properties': [prop('xcesp:origin', 'npm'),
+                                              prop('xcesp:bundled-into', 'xcespweb web/dist')]}
+            if p.get('license'):
+                c['licenses'] = [{'license': {'name': p['license']}}]
+            if p.get('integrity', '').startswith('sha512-'):
+                c['hashes'] = [{'alg': 'SHA-512', 'content':
+                                base64.b64decode(p['integrity'][7:]).hex()}]
+            add(c)
+
+    meta_comp = {'type': 'container' if args.mode == 'image' else 'operating-system',
+                 'bom-ref': root_ref, 'name': args.deliverable, 'version': args.version,
+                 'supplier': supplier,
+                 'properties': [prop('xcesp:distro', distro)]}
+    if args.mode == 'image':
+        ii = image_info(args.target)
+        meta_comp['properties'] += [prop('oci:image-id', ii['id']),
+                                    prop('oci:arch', ii['arch']),
+                                    prop('oci:created', ii['created'])]
+        if ii['id']:
+            meta_comp['hashes'] = [{'alg': 'SHA-256', 'content': ii['id'].split(':')[-1]}]
+    if args.tarball:
+        h = hashlib.sha512(open(args.tarball, 'rb').read()).hexdigest()
+        meta_comp['properties'].append(prop('xcesp:built-from', args.tarball.rsplit('/', 1)[-1]))
+        meta_comp['properties'].append(prop('xcesp:built-from-sha512', h))
+
+    bom = {
+        'bomFormat': 'CycloneDX', 'specVersion': '1.6',
+        'serialNumber': f'urn:uuid:{uuid.uuid4()}', 'version': 1,
+        'metadata': {
+            'timestamp': datetime.datetime.now(datetime.timezone.utc)
+                         .strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'lifecycles': [{'phase': 'build'}],
+            'tools': {'components': [{'type': 'application', 'name': 'xcesp-sbom.py',
+                                      'supplier': supplier}]},
+            'manufacturer': supplier, 'supplier': supplier,
+            'component': meta_comp,
+        },
+        'components': components,
+        'dependencies': [{'ref': root_ref, 'dependsOn': refs}],
+    }
+    with open(args.output, 'w') as f:
+        json.dump(bom, f, indent=1)
+    kinds = {}
+    for c in components:
+        o = next((p['value'] for p in c.get('properties', []) if p['name'] == 'xcesp:origin'), '?')
+        kinds[o] = kinds.get(o, 0) + 1
+    print(f'{args.output}: {len(components)} components {kinds}', file=sys.stderr)
+
+
+if __name__ == '__main__':
+    main()
