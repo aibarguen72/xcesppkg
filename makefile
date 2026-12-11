@@ -38,7 +38,12 @@ WHEEL_PY     ?= /usr/bin/python3.14
 WHEEL_VENV   := build/wheelvenv
 WEB_DEPS     := aiohttp>=3.9
 BUNDLE_TAG   := $(shell $(WHEEL_PY) -c 'import sys, platform; print("cp%d%d-%s" % (sys.version_info[0], sys.version_info[1], platform.machine()))' 2>/dev/null)
-BUNDLE_CACHE := build/bundle-$(BUNDLE_TAG)
+# Cached per XCESPKG version, so every release ships the CURRENT third-party
+# wheels (1.0.9 still shipped the ones first downloaded).  pip itself ships
+# too (ikata-agents#102): xcesp-pyinstall upgrades the venv's pip from it.
+BUNDLE_CACHE := build/bundle-$(PRJVERSION)-$(BUNDLE_TAG)
+PIP_CACHE    := build/pip-$(PRJVERSION)
+PIP_REQ      := pip>=26.2
 
 # ---------------------------------------------------------------------------
 # Source paths
@@ -102,7 +107,8 @@ $(TARBALL): check-bins install.sh services/xcesp.service \
             scripts/xcesp-activate scripts/xcesp-swap.sh scripts/xcesp-pyinstall \
             scripts/xcesp-dhclient-script scripts/chrony-install.sh \
             scripts/xcesp-login scripts/xcesp-ipsec-vip-installer \
-            scripts/xcesp-cpu-layout scripts/xcesp-fw-zone \
+            scripts/xcesp-cpu-layout scripts/xcesp-fw-zone scripts/xcesp-hostperms \
+            scripts/xcesp-buildinfo scripts/xcesp-buildinfo-fmt \
             scripts/xcesp-ip.c scripts/xcesp-tacacs-auth.cpp \
             scripts/xcesp-radius-auth.cpp \
             cfg/xcespserver.ini cfg/xcespproc.ini cfg/xcespwdog.ini \
@@ -241,6 +247,9 @@ $(TARBALL): check-bins install.sh services/xcesp.service \
 	test -d $(BUNDLE_CACHE) || $(WHEEL_VENV)/bin/pip download --quiet --only-binary=:all: \
 	    -d $(BUNDLE_CACHE) '$(WEB_DEPS)'
 	cp -r $(BUNDLE_CACHE) $(PKG_NAME)/wheels/bundle-$(BUNDLE_TAG)
+	test -d $(PIP_CACHE) || $(WHEEL_VENV)/bin/pip download --quiet --only-binary=:all: \
+	    --no-deps -d $(PIP_CACHE) '$(PIP_REQ)'
+	cp $(PIP_CACHE)/pip-*-py3-none-any.whl $(PKG_NAME)/wheels/
 	$(MAKE) -C $(XCESPWEB_SRC) frontend
 	mkdir -p $(PKG_NAME)/web
 	cp -r $(XCESPWEB_SRC)/frontend/dist $(PKG_NAME)/web/dist
@@ -276,6 +285,7 @@ $(TARBALL): check-bins install.sh services/xcesp.service \
 	cp scripts/xcesp-ipsec-vip-installer $(PKG_NAME)/scripts/
 	cp scripts/xcesp-cpu-layout         $(PKG_NAME)/scripts/
 	cp scripts/xcesp-fw-zone            $(PKG_NAME)/scripts/
+	cp scripts/xcesp-hostperms         $(PKG_NAME)/scripts/
 	cp scripts/xcesp-pyinstall          $(PKG_NAME)/scripts/
 	chmod +x $(PKG_NAME)/scripts/xcesp-pyinstall
 	chmod +x $(PKG_NAME)/scripts/xcesp-activate \
@@ -285,7 +295,8 @@ $(TARBALL): check-bins install.sh services/xcesp.service \
 	         $(PKG_NAME)/scripts/xcesp-login \
 	         $(PKG_NAME)/scripts/xcesp-ipsec-vip-installer \
 	         $(PKG_NAME)/scripts/xcesp-cpu-layout \
-	         $(PKG_NAME)/scripts/xcesp-fw-zone
+	         $(PKG_NAME)/scripts/xcesp-fw-zone \
+	         $(PKG_NAME)/scripts/xcesp-hostperms
 
 	# --- Systemd service ---
 	mkdir -p $(PKG_NAME)/services
@@ -311,6 +322,8 @@ $(TARBALL): check-bins install.sh services/xcesp.service \
 		printf "%-22s %s\n" "xcesppy"        "$(VER_PY)"; \
 		printf "%-22s %s\n" "xcesp-l2tpv3d"  "$(VER_L2TPV3D)"; \
 		printf "%-22s %s\n" "xcespweb"       "$(VER_WEB)"; \
+		echo ""; \
+		sh scripts/xcesp-buildinfo | sh scripts/xcesp-buildinfo-fmt; \
 	} > $(PKG_NAME)/VERSION
 
 	# --- Third-party licence notices ---

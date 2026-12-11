@@ -1,0 +1,35 @@
+#!/bin/sh
+# xcesp-buildinfo — print the third-party code statically linked into the
+# XCESP binaries, as found in THIS build environment (host or builder
+# container), for the VERSION file and the SBOM (xcesp-sbom.py).
+#
+# Today: libcrypt (libxcrypt), linked with -l:libcrypt.a by xcespserver and
+# xcespcli so one binary runs on libcrypt.so.1 and .so.2 systems.  Plus the
+# compiler, for reproducibility.  Output lines (tab-separated):
+#   static<TAB><archive><TAB><package><TAB><version><TAB><rpm|deb>
+#   compiler<TAB>gcc<TAB><version>
+#   os<TAB><ID><TAB><VERSION_ID>      (/etc/os-release of the build environment)
+set -u
+
+pkg_of() {   # <file> -> "<package>\t<version>\t<rpm|deb>"
+    f=$(readlink -f "$1")
+    if command -v rpm >/dev/null 2>&1 && rpm -qf "$f" >/dev/null 2>&1; then
+        rpm -qf --qf '%{NAME}\t%{VERSION}-%{RELEASE}\trpm\n' "$f" | head -1
+    elif command -v dpkg >/dev/null 2>&1; then
+        p=$(dpkg -S "$f" 2>/dev/null | head -1 | cut -d: -f1)
+        [ -z "$p" ] && p=$(dpkg -S "$1" 2>/dev/null | head -1 | cut -d: -f1)
+        [ -n "$p" ] && printf '%s\t%s\tdeb\n' "$p" "$(dpkg-query -W -f='${Version}' "$p")"
+    fi
+}
+
+for a in libcrypt.a; do
+    path=$(gcc -print-file-name="$a" 2>/dev/null)
+    if [ -n "$path" ] && [ "$path" != "$a" ] && [ -f "$path" ]; then
+        info=$(pkg_of "$path")
+        printf 'static\t%s\t%s\n' "$a" "${info:-unknown	unknown	unknown}"
+    else
+        printf 'static\t%s\tnot-found\t-\t-\n' "$a"
+    fi
+done
+( . /etc/os-release 2>/dev/null; printf 'os\t%s\t%s\n' "${ID:-unknown}" "${VERSION_ID:-}" )
+printf 'compiler\tgcc\t%s\n' "$(gcc -dumpfullversion 2>/dev/null || gcc -dumpversion)"

@@ -138,6 +138,10 @@ cp "$PKGDIR/scripts/xcesp-dhclient-script"       "$STAGING/scripts/"
 cp "$PKGDIR/scripts/chrony-install.sh"           "$STAGING/scripts/"
 cp "$PKGDIR/scripts/xcesp-login"                 "$STAGING/scripts/"
 cp "$PKGDIR/scripts/xcesp-ipsec-vip-installer"   "$STAGING/scripts/"
+# xcesp-activate delegates charon setuid / daemon caps / FRR access to it
+# (1.0.10, ikata-agents#101): without it an arm64 host install loses them.
+cp "$PKGDIR/scripts/xcesp-hostperms"             "$STAGING/scripts/"
+chmod +x "$STAGING/scripts/xcesp-hostperms"
 chmod +x "$STAGING/scripts/xcesp-activate" \
          "$STAGING/scripts/xcesp-swap.sh"  \
          "$STAGING/scripts/xcesp-dhclient-script" \
@@ -168,6 +172,12 @@ cp "$PKGDIR/services/xcesp.service" "$STAGING/services/"
     printf "%-22s %s\n" "xcespschema"  "$(ver xcespschema)"
     printf "%-22s %s\n" "xcespconfig"  "$(ver xcespconfig)"
     printf "%-22s %s\n" "xcesppy"      "$(ver xcesppy)"
+    echo ""
+    if [ -f "$BINDIR/BUILDINFO" ]; then
+        sh "$PKGDIR/scripts/xcesp-buildinfo-fmt" < "$BINDIR/BUILDINFO"
+    else
+        echo "Built with             (not recorded: copy xcesppkg/bin/BUILDINFO from the build machine)"
+    fi
 } > "$STAGING/VERSION"
 
 # --- Installer script ---

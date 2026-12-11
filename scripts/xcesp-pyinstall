@@ -33,6 +33,23 @@ tag=$("$venv/bin/python" -c 'import sys; print("cp%d%d" % sys.version_info[:2])'
 bundle="$wheels/bundle-$tag"
 common=(--quiet --disable-pip-version-check --no-cache-dir)
 
+# pip itself (ikata-agents#102): a venv starts with the distribution's pip
+# (Debian 13: 25.1.1, with published CVEs) and the package index is often
+# unreachable at install time.  Upgrade it from the shipped wheels/pip-*.whl,
+# offline, when that one is newer.
+pipwhl=$(ls -1 "$wheels"/pip-*.whl 2>/dev/null | sort -V | tail -1)
+if [ -n "$pipwhl" ]; then
+    want=$(basename "$pipwhl" | cut -d- -f2)
+    have=$("$venv/bin/python" -c 'import importlib.metadata as m; print(m.version("pip"))' 2>/dev/null || echo 0)
+    if [ "$(printf '%s\n%s\n' "$have" "$want" | sort -V | tail -1)" != "$have" ]; then
+        if "$pip" install "${common[@]}" --no-index --upgrade "$pipwhl" >/dev/null 2>&1; then
+            printf 'pip %s -> %s; ' "$have" "$want"
+        else
+            printf 'pip upgrade to %s failed; ' "$want"
+        fi
+    fi
+fi
+
 if [ "$local_only" = 1 ]; then
     # Always reinstall: these packages are small, and a wheel whose version
     # string did not change (xcesppy's pyproject) would otherwise be skipped

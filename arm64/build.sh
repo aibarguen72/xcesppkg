@@ -59,6 +59,9 @@ mkdir -p "$SRCROOT/xcesppkg/bin"
 gcc -O2 -Wall -Wextra -o "$SRCROOT/xcesppkg/bin/xcesp-ip" \
     "$SRCROOT/xcesppkg/scripts/xcesp-ip.c"
 
+# Static third-party code + compiler of this build environment (VERSION / SBOM)
+sh "$SRCROOT/xcesppkg/scripts/xcesp-buildinfo" > "$SRCROOT/xcesppkg/bin/BUILDINFO"
+
 echo ""
 echo "=== All ARM64 builds complete ==="
 echo "Binaries:"

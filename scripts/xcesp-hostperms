@@ -1,0 +1,378 @@
+#!/bin/bash
+# xcesp-hostperms — repair XCESP's changes to files owned by distribution
+# packages (ikata-agents#101).
+#
+# XCESP needs a few package-owned files changed: charon setuid root, the
+# strongSwan plugin .conf files readable, file capabilities on the DHCP /
+# 802.1X / relay / NTP daemons it launches, /etc/frr group-writable plus the
+# FRR sudoers rule.  A package update (apt/dnf, security fixes included)
+# installs fresh copies and undoes them: after a strongSwan update, every
+# charon started before the next XCESP restart runs without euid 0 and IKE
+# stays CONNECTING.
+#
+# Run as root by:
+#   * xcesp-activate on every XCESP start (these blocks used to live there);
+#   * the package-manager hooks xcesp-activate installs, after every
+#     transaction:  /etc/apt/apt.conf.d/80xcesp-hostperms (DPkg::Post-Invoke),
+#     /etc/dnf/libdnf5-plugins/actions.d/xcesp-hostperms.actions (dnf5),
+#     /etc/dnf/plugins/post-transaction-actions.d/xcesp-hostperms.action (dnf4).
+# Idempotent.  --quiet: no log lines (hooks).  Never writes to stdout: the
+# dnf5 actions plugin parses a hook's stdout.
+set -euo pipefail
+exec 1>&2       # nothing on stdout (restorecon -v, ...): dnf5 parses it
+
+XCESP_USER=xcesp
+XCESP_GROUP=xcesp
+QUIET=0
+[ "${1:-}" = "--quiet" ] && QUIET=1
+log() { [ "$QUIET" = 1 ] || echo "xcesp-hostperms: $*" >&2; }
+[ "$(id -u)" = 0 ] || { echo "xcesp-hostperms: must run as root" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# strongSwan / charon: setuid root, NO file capabilities
+#
+# xcespproc launches a per-namespace charon process for every router that
+# carries an `ipsec` block.  We need charon to bind UDP 500 (privileged
+# port), and inside the per-ns mount/net namespace charon's socket-default
+# plugin must be allowed to register listeners.
+#
+# Subtle but critical: Ubuntu's strongSwan charon ships **without libcap**
+# (verified: `ldd /usr/libexec/ipsec/charon | grep cap` is empty), so its
+# CAP_NET_BIND_SERVICE check inside `capabilities_t::keep()` falls through
+# to the no-CAPABILITIES fallback:
+#
+#     if (geteuid() == 0) return TRUE;
+#     return FALSE;
+#
+# When xcespproc (running as xcesp) execs charon with file caps, the
+# kernel grants the caps but euid stays non-zero — so strongSwan's check
+# returns FALSE and socket-default refuses to register, logging
+# "socket-default plugin requires CAP_NET_BIND_SERVICE capability".
+# The IKE_SA stays CONNECTING forever, no packets are sent.
+#
+# Fix: drop file caps and use setuid root on the charon binary.  When
+# xcespproc execs it, euid becomes 0 → libcap-less check passes →
+# socket-default binds 500/4500 → IKE comes up.  This matches the
+# upstream Ubuntu strongswan systemd unit, which runs charon as root.
+#
+# Probe every candidate path — different distros ship charon under
+# different prefixes:
+#   /usr/libexec/strongswan/charon    Fedora / RHEL
+#   /usr/lib/strongswan/charon        Older layouts
+#   /usr/libexec/ipsec/charon         Ubuntu (recent strongswan-charon)
+#   /usr/lib/ipsec/charon             Ubuntu (older strongswan-charon)
+#   /usr/local/libexec/strongswan/charon  manual / from-source installs
+# ---------------------------------------------------------------------------
+for charon_bin in /usr/libexec/strongswan/charon \
+                  /usr/lib/strongswan/charon \
+                  /usr/libexec/ipsec/charon \
+                  /usr/lib/ipsec/charon \
+                  /usr/local/libexec/strongswan/charon; do
+    [ -f "$charon_bin" ] || continue
+    # Strip any leftover file caps from prior xcesppkg installs (<=0.1.71).
+    command -v setcap > /dev/null 2>&1 && setcap -r "$charon_bin" 2>/dev/null || true
+    chmod u+s "$charon_bin"
+    log "  setuid root applied to $charon_bin (file caps removed)"
+done
+
+# NOTE: 0.1.69 wrote a per-namespace charon bootstrap at
+# /var/xcesp/strongswan.conf, but that approach hit two distro
+# inconsistencies (Ubuntu's strongSwan fatals on a glob `include`
+# with zero matches, and the *.conf dirs that exist differ across
+# Fedora vs Debian/Ubuntu).  xcespproc 0.0.158+ now writes a fully
+# self-contained per-namespace charon-ns.conf and probes the
+# candidate plugin-enabler dirs at write time, emitting `include`
+# only for dirs that actually exist.  No host-file bootstrap needed
+# any more.  If an older bootstrap is sitting in /var/xcesp/, remove
+# it so a future xcespproc that still tries to include it doesn't
+# read stale settings.
+rm -f /var/xcesp/strongswan.conf 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# strongSwan plugin .conf files (Ubuntu DAC fix)
+#
+# Ubuntu's strongswan-charon package ships /etc/strongswan.d/charon/*.conf
+# as mode 0600 root:root.  Our per-namespace charon runs as user `xcesp`
+# (not root) with file capabilities, and on Ubuntu's strongSwan an
+# include glob that finds files it cannot read is FATAL during init,
+# before syslog is opened — charon dies with no log line, identical
+# symptom to the empty-glob case fixed in xcesp-on-rtr 0.0.158.
+#
+# These files only contain plugin enable/disable defaults (e.g.
+# `aes { load = yes }`) — no secrets — so making them world-readable
+# is safe.  Re-applied on every activate run so an `apt upgrade` that
+# re-tightens perms is self-healed at the next xcespproc start.
+# Both candidate paths (Fedora `/etc/strongswan/strongswan.d/charon`
+# and Debian/Ubuntu `/etc/strongswan.d/charon`) are handled.
+# ---------------------------------------------------------------------------
+for plugin_dir in /etc/strongswan/strongswan.d/charon \
+                  /etc/strongswan.d/charon; do
+    [ -d "$plugin_dir" ] || continue
+    chmod a+rx "$plugin_dir" 2>/dev/null || true
+    chmod a+r  "$plugin_dir"/*.conf 2>/dev/null || true
+    log "  relaxed perms on $plugin_dir/*.conf for xcesp readability"
+done
+
+# ---------------------------------------------------------------------------
+# 802.1X supplicant / authenticator capabilities
+#
+# wpa_supplicant (per-interface) and hostapd (per-VRF, future) both need to
+# receive EAPOL frames at the link layer and bind PF_PACKET sockets.  When
+# xcespproc launches them inside a named netns, the kernel applies the
+# *file* caps on the binary at exec time — so we set both
+# CAP_NET_ADMIN (configure the iface) and CAP_NET_RAW (raw/packet sockets)
+# on the binaries themselves.  This survives `ip netns exec` losing the
+# ambient set (the NAT capability-wipe lesson from xcespproc 0.1.6).
+#
+# Re-applied on every activate run, idempotent.
+# ---------------------------------------------------------------------------
+if command -v setcap > /dev/null 2>&1; then
+    # Non-destructive setcap: only fills in caps when the binary currently has
+    # NONE.  Distros that ship caps on these daemons (Fedora's dhcp-client RPM,
+    # Debian Bookworm's isc-dhcp-client deb) keep their carefully-tuned set.
+    # Distros that don't (Ubuntu's stock packages, fresh Debian 13) get our
+    # baseline so the binary works under xcespproc's launch chain.
+    #
+    # Previously (xcesppkg 0.1.92) we unconditionally setcap'd these
+    # binaries, which on Fedora/Debian REPLACED the package-shipped caps
+    # with a strict subset and broke DHCP on every install.  Hence the
+    # gating check below.
+    #
+    # 802.1X daemons — need PF_PACKET sockets for EAPOL.  We tried the
+    # file-caps approach first (cap_net_admin,cap_net_raw=ep on both bins),
+    # and it works on the dev box but Fedora silently refuses to activate
+    # those caps when xcespproc execs the daemons as the xcesp uid: getcap
+    # shows them, NoNewPrivs is 0, getenforce is Permissive, no AVCs, and
+    # cgroup-BPF is empty — yet PF_PACKET bind() returns EPERM.  Identical
+    # symptom to Ubuntu's libcap-less charon (xcesppkg 0.1.72), and the
+    # same fix works: strip the file caps and setuid-root the binary
+    # instead.  setuid elevates uid→0 on exec → kernel grants full caps
+    # without depending on file-cap activation.  hostapd / wpa_supplicant
+    # drop privileges internally once the wired driver is up, so the
+    # privilege window is short.
+    for wpa_bin in /usr/sbin/wpa_supplicant \
+                   /sbin/wpa_supplicant \
+                   /usr/local/sbin/wpa_supplicant \
+                   /usr/bin/wpa_supplicant; do
+        [ -f "$wpa_bin" ] || continue
+        cur_caps="$(getcap "$wpa_bin" 2>/dev/null)"
+        cur_mode="$(stat -c %a "$wpa_bin" 2>/dev/null)"
+        if [ -n "$cur_caps" ]; then
+            setcap -r "$wpa_bin" 2>/dev/null || true
+            log "  setcap -r applied to $wpa_bin (had: $cur_caps)"
+        fi
+        case "$cur_mode" in
+            4*) log "  $wpa_bin already setuid; leaving alone" ;;
+            *)  chmod u+s "$wpa_bin" 2>/dev/null && log "  chmod u+s applied to $wpa_bin" ;;
+        esac
+    done
+    for hostapd_bin in /usr/sbin/hostapd \
+                       /sbin/hostapd \
+                       /usr/local/sbin/hostapd \
+                       /usr/bin/hostapd; do
+        [ -f "$hostapd_bin" ] || continue
+        cur_caps="$(getcap "$hostapd_bin" 2>/dev/null)"
+        cur_mode="$(stat -c %a "$hostapd_bin" 2>/dev/null)"
+        if [ -n "$cur_caps" ]; then
+            setcap -r "$hostapd_bin" 2>/dev/null || true
+            log "  setcap -r applied to $hostapd_bin (had: $cur_caps)"
+        fi
+        case "$cur_mode" in
+            4*) log "  $hostapd_bin already setuid; leaving alone" ;;
+            *)  chmod u+s "$hostapd_bin" 2>/dev/null && log "  chmod u+s applied to $hostapd_bin" ;;
+        esac
+    done
+    # dhclient is special — we make it setuid root and strip file caps.  When
+    # xcespproc (running as xcesp uid) forks dhclient, the setuid bit elevates
+    # to root, and dhclient's fork-exec of /usr/bin/xcesp-dhclient-script runs
+    # the script as root too.  As root, the script's `/sbin/ip` calls have all
+    # the caps they need without depending on file caps on `ip` (which Debian
+    # ships cap-less).  Same pattern we use for charon (xcesppkg 0.1.72).
+    #
+    # Why not just file caps on dhclient?  We tried (0.1.95).  Worked on ARM64
+    # Ubuntu but failed on Debian: dhclient running as xcesp uid with file caps
+    # got `bound to X.X.X.X` but the lease-file write got EACCES through some
+    # interaction we couldn't pin down — apparmor profile in complain mode,
+    # local override granting /var/lib/xcesp/** rwk, no obvious denial, yet the
+    # write failed.  Setuid-root sidesteps the entire issue.
+    for dh in /usr/sbin/dhclient /sbin/dhclient /usr/local/sbin/dhclient; do
+        [ -f "$dh" ] || continue
+        # Only act when it isn't already setuid root with no caps.  Avoid
+        # repeatedly toggling on every service restart.
+        cur_caps="$(getcap "$dh" 2>/dev/null)"
+        cur_mode="$(stat -c %a "$dh" 2>/dev/null)"
+        if [ -n "$cur_caps" ]; then
+            setcap -r "$dh" 2>/dev/null || true
+            log "  setcap -r applied to $dh (had: $cur_caps)"
+        fi
+        case "$cur_mode" in
+            4*) log "  $dh already setuid; leaving alone" ;;
+            *)  chmod u+s "$dh" 2>/dev/null && log "  chmod u+s applied to $dh" ;;
+        esac
+    done
+
+    # dhcrelay, dnsmasq, kea — still use the file-caps pattern.  They run their
+    # own daemons that need raw sockets / privileged ports but don't spawn a
+    # script chain that re-elevates, so caps in pE are enough.
+    for dhcp_bin in /usr/sbin/dhcrelay /sbin/dhcrelay \
+                    /usr/sbin/dnsmasq  /sbin/dnsmasq /usr/bin/dnsmasq \
+                    /usr/sbin/kea-dhcp6 /usr/sbin/kea-dhcp6-server \
+                    /usr/local/sbin/dhcrelay \
+                    /usr/local/sbin/dnsmasq; do
+        [ -f "$dhcp_bin" ] || continue
+        if [ -z "$(getcap "$dhcp_bin" 2>/dev/null)" ]; then
+            setcap cap_net_bind_service,cap_net_raw,cap_net_admin=ep "$dhcp_bin" \
+                2>/dev/null || true
+            log "  setcap cap_net_bind_service,cap_net_raw,cap_net_admin applied to $dhcp_bin (was empty)"
+        else
+            log "  $dhcp_bin already has file caps; leaving alone"
+        fi
+    done
+
+    # chronyd needs cap_net_bind_service to bind NTP port 123 plus its
+    # command-socket port 323 (both privileged).  xcespproc raises
+    # cap_net_bind_service via ambient before exec, but chronyd calls
+    # setuid(chrony) at startup, and on some distros (Fedora 41 / chrony
+    # 4.6.1 seen in the wild) the cap path is lost across that setuid —
+    # chronyd logs "Could not open NTP socket on X.X.X.X:123" /
+    # "Could not open command socket on 127.0.0.1:323".  Granting the
+    # cap on the binary directly is portable across distros.
+    for chronyd_bin in /usr/sbin/chronyd /sbin/chronyd \
+                       /usr/local/sbin/chronyd; do
+        [ -f "$chronyd_bin" ] || continue
+        if [ -z "$(getcap "$chronyd_bin" 2>/dev/null)" ]; then
+            setcap cap_net_bind_service,cap_net_raw=ep "$chronyd_bin" \
+                2>/dev/null || true
+            log "  setcap cap_net_bind_service,cap_net_raw applied to $chronyd_bin (was empty)"
+        else
+            log "  $chronyd_bin already has file caps; leaving alone"
+        fi
+    done
+
+    # xcesp-ip — privileged wrapper used by xcesp-dhclient-script when the
+    # script runs as the xcesp uid with no caps (which happens because ISC
+    # dhclient drops privileges before invoking the script).  The wrapper
+    # carries `cap_net_admin,cap_net_raw=ep` and re-execs /usr/bin/ip with
+    # ambient raised, so the script's `ip addr add` works without giving
+    # /usr/bin/ip itself host-wide caps.  Apply non-destructively.
+    if [ -f /usr/lib/xcesp/xcesp-ip ]; then
+        cur="$(getcap /usr/lib/xcesp/xcesp-ip 2>/dev/null)"
+        if [ -z "$cur" ]; then
+            setcap cap_net_admin,cap_net_raw=ep /usr/lib/xcesp/xcesp-ip 2>/dev/null || true
+            log "  setcap cap_net_admin,cap_net_raw=ep applied to /usr/lib/xcesp/xcesp-ip"
+        else
+            log "  /usr/lib/xcesp/xcesp-ip already has file caps; leaving alone"
+        fi
+    fi
+fi
+
+# Ensure /var/lib/dhcp exists for dhclient lease files (some minimal images
+# lack the isc-dhcp-client package's default /var/lib/dhcp).  We write lease
+# files there because the path matches the upstream apparmor profile's
+# existing `/var/lib/dhcp{,3}/dhclient* lrw,` rule.
+mkdir -p /var/lib/dhcp 2>/dev/null || true
+# Mode 0775 (group-writable), NOT 0755. dhclient running in the SELinux
+# dhcpc_t domain is denied CAP_DAC_OVERRIDE on Fedora; with 0755 the
+# euid=0 process cannot bypass the dir-perm check when neither uid nor
+# gid matches the owner. fsgid is inherited as xcesp from the launcher,
+# so group-writable lets dhclient create the lease via group perms
+# without needing dac_override. Symptom of 0755: dhclient logs
+# "can't create /var/lib/dhcp/...: Permission denied", binds the lease
+# in memory (DHCP still works), but the on-disk lease never persists.
+chmod 0775 /var/lib/dhcp 2>/dev/null || true
+# Chown the directory to the xcesp uid so xcespproc can unlink the
+# stale lease file on first startDhclient() launch
+# (RtrDhcpClient::firstLaunch_ wipe).  Without this, the directory
+# stays root:root 755, the unlink silently EACCES's, and dhclient
+# starts in INIT-REBOOT against a lease whose server no longer
+# exists — never sending a fresh DISCOVER through the relay.
+# dhclient is setuid root and still creates files here even after
+# we change the directory owner.
+chown "$XCESP_USER:$XCESP_GROUP" /var/lib/dhcp 2>/dev/null || true
+
+# SELinux: ISC dhclient on Fedora runs in dhcpc_t and must write its lease
+# file (/var/lib/dhcp/dhclient-xcesp-<ns>-<dev>-v4.leases) into a
+# dhcpc_state_t-labeled directory.  Fedora's distro default for /var/lib/dhcp
+# is dhcp_state_t (server-side); mkdir without restorecon leaves it var_lib_t.
+# Either label denies dhcpc_t from creating files in there → dhclient logs
+# "can't create ...leases: Permission denied", binds the lease in memory
+# (functional DHCP still works), but the on-disk lease never persists.
+# Override the fcontext entry for the whole subtree and restorecon so the
+# write path lands cleanly.  No-op when SELinux is Disabled.
+if command -v getenforce > /dev/null 2>&1 \
+        && [ "$(getenforce 2>/dev/null)" != "Disabled" ]; then
+    if command -v semanage > /dev/null 2>&1; then
+        semanage fcontext -a -t dhcpc_state_t '/var/lib/dhcp(/.*)?' 2>/dev/null \
+        || semanage fcontext -m -t dhcpc_state_t '/var/lib/dhcp(/.*)?' 2>/dev/null \
+        || true
+        restorecon -R /var/lib/dhcp 2>/dev/null || true
+        log "  SELinux fcontext: /var/lib/dhcp → dhcpc_state_t (persistent)"
+    elif command -v chcon > /dev/null 2>&1; then
+        chcon -R -t dhcpc_state_t /var/lib/dhcp 2>/dev/null || true
+        log "  SELinux chcon: /var/lib/dhcp → dhcpc_state_t (non-persistent)"
+    fi
+fi
+
+# SELinux: label xcesp-ip as ifconfig_exec_t so dhcpc_t (the xcesp-dhclient
+# -script domain) can exec it and the resulting process gets a domain that's
+# already allowed cap_net_admin in Fedora's targeted policy.  Without this,
+# the wrapper would default to `lib_t` and dhcpc_t couldn't exec it, OR it
+# would stay in dhcpc_t which doesn't have all the caps Linux gave it.
+if [ -x /usr/lib/xcesp/xcesp-ip ] && command -v getenforce > /dev/null 2>&1 \
+        && [ "$(getenforce 2>/dev/null)" != "Disabled" ]; then
+    if command -v semanage > /dev/null 2>&1; then
+        semanage fcontext -a -t ifconfig_exec_t "/usr/lib/xcesp/xcesp-ip" 2>/dev/null \
+        || semanage fcontext -m -t ifconfig_exec_t "/usr/lib/xcesp/xcesp-ip" 2>/dev/null \
+        || true
+        restorecon -v /usr/lib/xcesp/xcesp-ip 2>/dev/null || true
+        log "  SELinux fcontext: /usr/lib/xcesp/xcesp-ip → ifconfig_exec_t (persistent)"
+    elif command -v chcon > /dev/null 2>&1; then
+        chcon -t ifconfig_exec_t /usr/lib/xcesp/xcesp-ip 2>/dev/null || true
+        log "  SELinux chcon: /usr/lib/xcesp/xcesp-ip → ifconfig_exec_t (non-persistent)"
+    fi
+fi
+
+# Runtime tmpfs dirs (recreated on every boot) for daemon PID + conf files.
+# wpa_supplicant's own ctrl_interface defaults to /run/wpa_supplicant; xcesp's
+# per-port conf and pid go under /run/xcesp/dot1x-sup/<ns>/<dev>/ — that
+# subtree is created by the PObj as needed, no static skeleton required.
+mkdir -p /run/wpa_supplicant 2>/dev/null || true
+chmod 0755 /run/wpa_supplicant 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# FRR group write access — needed so xcespproc can create /etc/frr/<ns>/
+# ---------------------------------------------------------------------------
+# /etc/frr is owned by frr:frr.  xcespproc runs as the xcesp user (which is
+# added to the frr group by install.sh).  Ensure group write is set on every
+# start so that "dnf install frr" after the initial install.sh still works.
+if getent group frr > /dev/null 2>&1 && [ -d /etc/frr ]; then
+    # Add xcesp to frr group if not already there (idempotent)
+    if ! id -Gn "$XCESP_USER" 2>/dev/null | grep -qw frr; then
+        usermod -aG frr "$XCESP_USER"
+        log "  added $XCESP_USER to frr group"
+    fi
+    chmod g+rwx /etc/frr
+    log "  /etc/frr: group write ensured"
+
+    # Install/refresh frrinit.sh + vtysh sudoers rule.
+    # frrinit.sh unconditionally requires EUID=0; xcespproc invokes it via sudo -n.
+    # Re-run on every activation so that "dnf install frr" after the initial
+    # install.sh is handled without a reinstall.
+    FRRINIT=""
+    for candidate in /usr/libexec/frr/frrinit.sh /usr/lib/frr/frrinit.sh \
+                     /usr/local/lib/frr/frrinit.sh; do
+        [ -f "$candidate" ] && FRRINIT="$candidate" && break
+    done
+    VTYSH_BIN="$(command -v vtysh 2>/dev/null || true)"
+
+    if [ -n "$FRRINIT" ] || [ -n "$VTYSH_BIN" ]; then
+        FRR_SUDOERS=/etc/sudoers.d/xcesp-frr
+        > "$FRR_SUDOERS"
+        [ -n "$FRRINIT" ] && \
+            echo "$XCESP_USER ALL=(root) NOPASSWD: $FRRINIT *" >> "$FRR_SUDOERS"
+        [ -n "$VTYSH_BIN" ] && \
+            echo "$XCESP_USER ALL=(root) NOPASSWD: $VTYSH_BIN *" >> "$FRR_SUDOERS"
+        chmod 0440 "$FRR_SUDOERS"
+        log "  $FRR_SUDOERS refreshed"
+    fi
+fi

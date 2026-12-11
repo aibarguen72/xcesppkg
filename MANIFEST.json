@@ -1,9 +1,9 @@
 {
-  "version": "1.0.9",
-  "x86_64": "xcespkg-1.0.9.tar.gz",
-  "arm64": "xcespkg-arm64-1.0.9.tgz",
+  "version": "1.0.10",
+  "x86_64": "xcespkg-1.0.10.tar.gz",
+  "arm64": "xcespkg-arm64-1.0.10.tgz",
   "sha256": {
-    "x86_64": "c5e8f168abaf38184fd0c37885c08f8f90dcb3aefc596b929f712a9f176092f6",
-    "arm64": "2f2a3b4748db228121b4d025be4e63b966f9f9b169b8ad88cbfadb6675a131e9"
+    "x86_64": "cb0cb848b295a471ae3129c16c891f649630a855284364d7af2527762fec2590",
+    "arm64": "00cfcc7459ebf32d81ec8f66eec80388e2e20e0ea3636f9fabd73bb39e21774e"
   }
 }
