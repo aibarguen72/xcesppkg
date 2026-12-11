@@ -51,6 +51,14 @@ done
 echo '@@PIP'
 [ -x /var/xcesp/venv/bin/python ] && /var/xcesp/venv/bin/python -m pip list --format json 2>/dev/null
 echo
+echo '@@REPOS'
+for f in /var/lib/apt/lists/*_Packages*; do
+    [ -f "$f" ] || continue
+    case "$f" in *debian.org_*|*ubuntu.com_*|*debian.net_*) continue ;; esac
+    h=${f##*/}; h=${h%%_*}
+    /usr/lib/apt/apt-helper cat-file "$f" 2>/dev/null \
+        | awk -v h="$h" '/^Package:/{p=$2} /^Version:/{print h "\t" p "\t" $2}'
+done
 echo '@@VERSION'; cat /var/xcesp/mainsw/VERSION 2>/dev/null
 echo '@@HASH'
 for b in /usr/bin/xcespserver /usr/bin/xcespproc /usr/bin/xcespwdog /usr/bin/xcespcli \
@@ -123,6 +131,9 @@ def main():
     ap.add_argument('--npm-lock', help='xcespweb frontend package-lock.json')
     ap.add_argument('--supplier', default='XCESP',
                     help='manufacturer name written as supplier of XCESP components')
+    ap.add_argument('--origin', action='append', metavar='LABEL=PKG,PKG',
+                    help='packages from a third-party repo, when the target has no apt '
+                         'index for it (e.g. frrouting=frr,frr-pythontools,libyang3)')
     ap.add_argument('-o', '--output', required=True)
     args = ap.parse_args()
     if args.mode == 'image' and not args.target:
@@ -180,19 +191,33 @@ def main():
              'properties': [prop('xcesp:origin', 'vendored-source'),
                             prop('xcesp:linked-into', 'xcespproc')]})
 
-    # OS packages.
+    # OS packages.  A package whose installed version comes from a
+    # third-party apt repository (FRR from deb.frrouting.org, with libyang)
+    # gets that repository as origin and purl namespace, so nobody checks
+    # it against the distribution's security tracker.  Source: the repo's
+    # apt index when the target kept it, else --origin.
+    third = {}
+    for l in sec.get('REPOS', []):
+        f = l.split('\t')
+        if len(f) == 3:
+            third[(f[1], f[2])] = 'frrouting' if 'frrouting' in f[0] else f[0]
+    omap = {}
+    for o in args.origin or []:
+        label, _, pkgs = o.partition('=')
+        for p in pkgs.split(','):
+            omap[p.strip()] = label
     for l in sec.get('DPKG', []):
         f = l.split('\t')
         if len(f) < 6 or not f[0]:
             continue
         name, ver, arch, src, srcver, maint = f[:6]
-        purl = f'pkg:deb/{distro_id}/{name}@{ver}?arch={arch}&distro={distro}'
+        origin = third.get((name, ver)) or omap.get(name) or distro_id
+        purl = f'pkg:deb/{origin}/{name}@{ver}?arch={arch}&distro={distro}'
         c = {'type': 'library', 'bom-ref': purl, 'name': name, 'version': ver, 'purl': purl,
              'supplier': {'name': maint or distro_id},
              'properties': [prop('deb:source', src or name),
                             prop('deb:source_version', srcver or ver),
-                            prop('xcesp:origin', 'frrouting' if 'frrouting' in maint.lower()
-                                 else distro_id)]}
+                            prop('xcesp:origin', origin)]}
         if name in licenses:
             c['licenses'] = [{'license': {'name': licenses[name]}}]
         add(c)

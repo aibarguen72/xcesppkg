@@ -387,6 +387,11 @@
   supplier and licence; venv Python packages; xcespweb npm dependencies;
   XCESP components with SHA-512), attached to every release as
   `sbom-<deliverable>-<ver>.cdx.json` (EU CRA; format agreed with xcybsec).
+  Packages from a third-party apt repository (FRR and libyang from
+  deb.frrouting.org) get that repository as origin and purl namespace
+  (`pkg:deb/frrouting/...`), so they are not checked against Debian's
+  security tracker: read from the repository's apt index (the x86_64 image
+  now keeps the FRR one) or given with `--origin`.
 
 ## 1.0.9
 
