@@ -142,6 +142,9 @@ cp "$PKGDIR/scripts/xcesp-ipsec-vip-installer"   "$STAGING/scripts/"
 # (1.0.10, ikata-agents#101): without it an arm64 host install loses them.
 cp "$PKGDIR/scripts/xcesp-hostperms"             "$STAGING/scripts/"
 chmod +x "$STAGING/scripts/xcesp-hostperms"
+# ikata-agents#105: release-signing public keys (manual MANIFEST checks).
+mkdir -p "$STAGING/keys" && cp "$PKGDIR/keys/README.md" "$STAGING/keys/"
+cp "$PKGDIR"/keys/*.pub "$STAGING/keys/" 2>/dev/null || true
 chmod +x "$STAGING/scripts/xcesp-activate" \
          "$STAGING/scripts/xcesp-swap.sh"  \
          "$STAGING/scripts/xcesp-dhclient-script" \

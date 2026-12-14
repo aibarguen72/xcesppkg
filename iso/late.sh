@@ -52,6 +52,29 @@ in-target sh -c 'export DEBIAN_FRONTEND=noninteractive; L=/var/log/xcesp-install
 if in-target sh -c 'ls /var/lib/apt/lists/*debian-security*Packages* > /dev/null 2>&1 &&
         test "$(apt-get -s -q --with-new-pkgs upgrade 2>/dev/null | grep -c ^Inst)" = 0'; then
     echo "security / point-release upgrade done" >> "$LOG"
+    # ikata-agents#106: keep only the kernel linux-image-amd64 depends on.
+    # The media kernel stays installed after the upgrade (in d-i it is the
+    # RUNNING kernel, so apt never removes it) and keeps its unfixed CVEs in
+    # the GRUB fallback.  Purged only when the new kernel and its initramfs
+    # are in place; the debconf answer lets the kernel package's removal check
+    # (which sees the installer's kernel running) go ahead unattended.
+    in-target sh -c 'L=/var/log/xcesp-install.log; export DEBIAN_FRONTEND=noninteractive
+        K=$(dpkg-query -W -f="\${Depends}" linux-image-amd64 2>/dev/null | sed "s/[ ,|].*//")
+        V=${K#linux-image-}
+        if [ -z "$K" ] || ! dpkg-query -W -f="\${Status}" "$K" 2>/dev/null | grep -q "ok installed" ||
+           [ ! -s "/boot/vmlinuz-$V" ] || [ ! -s "/boot/initrd.img-$V" ]; then
+            echo "old kernels kept: target kernel ${K:-?} not complete" >> $L; exit 0
+        fi
+        OLD=$(dpkg-query -W -f="\${Package} \${Status}\n" "linux-image-[0-9]*" 2>/dev/null |
+              awk -v k="$K" "\$4 == \"installed\" && \$1 != k {print \$1}")
+        [ -n "$OLD" ] || { echo "one kernel installed: $K" >> $L; exit 0; }
+        echo "linux-base linux-base/removing-running-kernel boolean false" | debconf-set-selections
+        echo "purging old kernels:" $OLD "(keeping $K)" >> $L
+        timeout 600 apt-get -q -y purge $OLD >> $L 2>&1
+        echo "kernel purge exit $?" >> $L
+        update-grub >> $L 2>&1'
+    in-target sh -c 'dpkg-query -W -f="\${Package} \${Status}\n" "linux-image-[0-9]*" |
+        grep " installed$"' >> "$LOG" 2>&1
 else
     echo "WARNING: upgrade failed or incomplete (offline?): run apt upgrade" >> "$LOG"
     mkdir -p /target/var/lib/xcesp

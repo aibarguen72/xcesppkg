@@ -117,6 +117,17 @@ def main():
     check('nothing left to upgrade (right after install)', not pend,
           f'{len(pend)} upgradable {" ".join(pend)[:150]}')
 
+    # #106: only the kernel linux-image-amd64 depends on, and it is running.
+    out = run("dpkg-query -W -f='${Package} ${Status}\\n' 'linux-image-[0-9]*'"
+              " | awk '$4==\"installed\"{print $1}'; echo RUNNING $(uname -r);"
+              " grep -c 'menuentry ' /boot/grub/grub.cfg")
+    lines = out.strip().splitlines()
+    kernels = [l for l in lines if l.startswith('linux-image-')]
+    running = next((l.split()[1] for l in lines if l.startswith('RUNNING ')), '?')
+    check('one kernel installed, the one running (#106)',
+          len(kernels) == 1 and kernels[0] == 'linux-image-' + running,
+          f'{" ".join(kernels)} | running {running}')
+
     # XCESP up: wait for xcespserver's control port.
     for _ in range(30):
         if 'active' == run('systemctl is-active xcesp').strip():
