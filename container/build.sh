@@ -30,6 +30,7 @@ podman images --filter "reference=$TAG"
 if [ "$SAVE" = 1 ]; then
     OUT="$PKG_DIR/xcesp-$VERSION_TAG-x86_64.tar"
     echo "==> saving $TAG -> $OUT"
+    rm -f "$OUT"   # podman cannot overwrite a docker-archive
     podman save --format=docker-archive -o "$OUT" "$TAG"
     echo "==> $OUT ($(du -h "$OUT" | cut -f1))"
     sha256sum "$OUT"

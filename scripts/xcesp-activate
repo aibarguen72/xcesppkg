@@ -2209,15 +2209,22 @@ SSHEOF
             #    Same mode/owner pattern as the TACACS conf (0640 root:xcesp)
             #    so the pool account (in xcesp group) can read but other
             #    users cannot see the shared secret.
+            #    require-message-authenticator is set in radius.conf only
+            #    (not in the XCESP config): keep the operator's value, default
+            #    yes (Blast-RADIUS, ikata-agents#104).
             mkdir -p /etc/xcesp
+            rad_req_ma=$(sed -n 's/^[[:space:]]*require-message-authenticator[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p' \
+                "$XCESP_RADIUS_CONF" 2>/dev/null | tail -n 1)
             {
                 echo "# xcesp radius-auth v1 — managed by xcesp-activate, do not edit"
+                echo "# except require-message-authenticator (yes|no), which is kept"
                 for sp in $rad_servers; do
                     echo "server $sp"
                 done
                 echo "key $rad_key"
                 echo "timeout $rad_timeout"
                 echo "service-type-map $rad_svc_map"
+                echo "require-message-authenticator ${rad_req_ma:-yes}"
             } > "$XCESP_RADIUS_CONF.tmp"
             chmod 0640 "$XCESP_RADIUS_CONF.tmp"
             chown "root:$XCESP_GROUP" "$XCESP_RADIUS_CONF.tmp"

@@ -413,6 +413,51 @@
   (per-device image + xcesp_version, ssh_port, SSH host key fingerprints,
   interfaces, network bridges); preflight checks
   `net.netfilter.nf_conntrack_max`.
+## 1.0.11
+
+- Bundles xcespserver 1.0.5, xcespcli 1.0.5, xcespproc 1.0.8, xcespwdog 1.0.2:
+  signed software updates (ikata-agents#105: every `copy sw ... backup-sw`
+  needs the release's signed MANIFEST.json + MANIFEST.json.sig), `copy sw
+  latest` picks the Debian build on Debian hosts (#107), a rejected
+  timer-commit no longer disarms the pending rollback (#109), and
+  `certificate generate-csr ... subject "<subject>"` accepts quotes and
+  spaces (#108).
+- Upgrading TO 1.0.11 still runs the old, unverified code.  Debian / ISO
+  hosts on 1.0.10 or older upgrade by URL to the Debian tarball (their
+  `copy sw latest` picks the Fedora build); releases before 1.0.10 cannot
+  be installed from 1.0.11 on (no signature).
+- Signed releases (ikata-agents#105): MANIFEST.json is written by
+  `scripts/xcesp-manifest.py` and also lists the Debian tarball
+  (`debian-x86_64`, ikata-agents#107); `make sign XCESP_SIGNING_KEY=<key>`
+  writes MANIFEST.json.sig and checks it against `keys/*.pub`; every package
+  ships the public keys in `keys/`.  The Debian and arm64 builder images
+  install libssl-dev (xcespserver links libcrypto).  cfg/xcespserver.ini
+  documents `[SOFTWARE] ALLOW_UNSIGNED_SOFTWARE` (lab only).
+- ISO (ikata-agents#106): after the install-time security upgrade, `late.sh`
+  purges every kernel except the one linux-image-amd64 depends on (the
+  installer's media kernel stayed in the GRUB fallback), only when that
+  kernel and its initramfs are installed.  `iso/test-firstboot.py` checks
+  that one kernel, the running one, is installed.
+- `container/build.sh --save` and `docker/save.sh` replace an existing image
+  archive (podman refused to overwrite it, leaving the old image's tar).
+- xcesp-radius-auth: Blast-RADIUS (CVE-2024-3596) mitigation
+  (ikata-agents#104).  Every Access-Request carries a Message-Authenticator
+  (RFC 2869 §5.14, HMAC-MD5) as its first attribute, and a reply
+  (Accept, Reject or Challenge) without a valid one is discarded, so an
+  on-path attacker can no longer turn an Access-Reject into an
+  Access-Accept.  A reply with an invalid Message-Authenticator is always
+  discarded; `require-message-authenticator no` in
+  `/etc/xcesp/radius.conf` accepts replies without one from old RADIUS
+  servers.  The setting exists in radius.conf only (not in the XCESP
+  configuration); xcesp-activate writes it (default `yes`) and keeps the
+  operator's value when it rewrites the file.  A server that does not send
+  Message-Authenticator now looks unreachable to the login (syslog:
+  `auth-retry ... reason="message-authenticator missing ..."`).
+- New test RADIUS responder `tests/radius/radius-responder.py` (Python
+  standard library; valid / missing / invalid Message-Authenticator,
+  Accept or Reject) and `make test-radius`, which runs a test build of
+  xcesp-radius-auth against it on 127.0.0.1.
+
 ## 1.0.10
 
 - Bundles xcespserver 1.0.4, xcespcli 1.0.4, xcespproc 1.0.8, xcespwdog 1.0.2

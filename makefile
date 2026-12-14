@@ -93,7 +93,7 @@ XCESPL2TP_LAUNCH := ../xcesp-l2tpv3d/contrib/scripts/xcesp-l2tpv3d-launch
 
 # ---------------------------------------------------------------------------
 
-.PHONY: all clean check-bins check-mgmt-impact manifest
+.PHONY: all clean check-bins check-mgmt-impact manifest sign test-radius
 
 all: $(TARBALL)
 
@@ -291,6 +291,8 @@ $(TARBALL): check-bins check-mgmt-impact install.sh services/xcesp.service \
 	cp scripts/xcesp-cpu-layout         $(PKG_NAME)/scripts/
 	cp scripts/xcesp-fw-zone            $(PKG_NAME)/scripts/
 	cp scripts/xcesp-hostperms         $(PKG_NAME)/scripts/
+	mkdir -p $(PKG_NAME)/keys && cp keys/README.md $(PKG_NAME)/keys/ && \
+	    { cp keys/*.pub $(PKG_NAME)/keys/ 2>/dev/null || true; }   # #105 release keys
 	cp scripts/xcesp-pyinstall          $(PKG_NAME)/scripts/
 	chmod +x $(PKG_NAME)/scripts/xcesp-pyinstall
 	chmod +x $(PKG_NAME)/scripts/xcesp-activate \
@@ -355,19 +357,37 @@ $(TARBALL): check-bins check-mgmt-impact install.sh services/xcesp.service \
 	# xcespserver can verify the download before installing.
 	@$(MAKE) --no-print-directory manifest
 
-# The arm64 entry is added when the ARM64 package of the same version
-# (arm64/package.sh -> xcespkg-arm64-$(PRJVERSION).tgz) is present; rerun
-# `make manifest` after building it.
+# The debian-x86_64 (#107) and arm64 entries are added when those packages of
+# the same version (debian/build-debian.sh, arm64/package.sh) are present:
+# rerun `make manifest` after building them, then `make sign` (#105).
 ARM64_TARBALL := xcespkg-arm64-$(PRJVERSION).tgz
+DEBIAN_TARBALL := xcespkg-debian-$(PRJVERSION).tar.gz
+
 manifest:
-	@x86_sha=$$(sha256sum $(TARBALL) | awk '{print $$1}'); \
-	if [ -f $(ARM64_TARBALL) ]; then \
-	    arm_sha=$$(sha256sum $(ARM64_TARBALL) | awk '{print $$1}'); \
-	    printf '{\n  "version": "$(PRJVERSION)",\n  "x86_64": "$(TARBALL)",\n  "arm64": "$(ARM64_TARBALL)",\n  "sha256": {\n    "x86_64": "%s",\n    "arm64": "%s"\n  }\n}\n' "$$x86_sha" "$$arm_sha" > MANIFEST.json; \
-	else \
-	    printf '{\n  "version": "$(PRJVERSION)",\n  "x86_64": "$(TARBALL)",\n  "sha256": {\n    "x86_64": "%s"\n  }\n}\n' "$$x86_sha" > MANIFEST.json; \
-	fi
-	@echo "Manifest ready:  MANIFEST.json"
+	@python3 scripts/xcesp-manifest.py $(PRJVERSION) x86_64=$(TARBALL) \
+	    debian-x86_64=$(DEBIAN_TARBALL) arm64=$(ARM64_TARBALL) > MANIFEST.json.tmp
+	@mv MANIFEST.json.tmp MANIFEST.json; rm -f MANIFEST.json.sig
+	@echo "Manifest ready:  MANIFEST.json ($$(grep -c '"[a-z0-9_-]*": "[0-9a-f]\{64\}"' MANIFEST.json) tarballs)"
+
+# ikata-agents#105: sign MANIFEST.json for the release.  The owner runs this
+# on the machine that holds the offline private key, after `make manifest`
+# with every tarball present:  make sign XCESP_SIGNING_KEY=/path/to/key
+# The signature must verify under one of the public keys in keys/ (the same
+# keys xcespserver compiles in, src/ReleaseKeys.h), else it is removed.
+sign:
+	@test -n "$(XCESP_SIGNING_KEY)" || { echo "sign: set XCESP_SIGNING_KEY=<private key file>"; exit 1; }
+	@test -f MANIFEST.json || { echo "sign: run make manifest first"; exit 1; }
+	openssl dgst -sha256 -sign "$(XCESP_SIGNING_KEY)" -out MANIFEST.json.sig MANIFEST.json
+	@for k in keys/*.pub; do \
+	    [ -f "$$k" ] || continue; \
+	    if openssl dgst -sha256 -verify "$$k" -signature MANIFEST.json.sig MANIFEST.json >/dev/null 2>&1; then \
+	        echo "MANIFEST.json.sig verifies with $$k"; exit 0; fi; \
+	done; rm -f MANIFEST.json.sig; \
+	echo "sign: the signature does not verify with any keys/*.pub (wrong key?)"; exit 1
+
+# xcesp-radius-auth against a local test RADIUS responder (ikata-agents#104).
+test-radius:
+	tests/radius/run-tests.sh
 
 clean:
-	rm -rf $(PKG_NAME) $(TARBALL) MANIFEST.json
+	rm -rf $(PKG_NAME) $(TARBALL) MANIFEST.json MANIFEST.json.sig

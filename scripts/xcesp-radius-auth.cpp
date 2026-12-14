@@ -19,9 +19,15 @@
  * blocker, and the simpler wire format makes a direct implementation a
  * smaller bug surface than a library we don't control).  Only external
  * dependency is libcrypto for MD5.
+ *
+ * Message-Authenticator (RFC 2869 §5.14, RFC 3579 §3.2) is sent as the
+ * first attribute of every Access-Request, and every reply must carry a
+ * valid one unless radius.conf says `require-message-authenticator no`
+ * (Blast-RADIUS, CVE-2024-3596; ikata-agents#104).
  */
 
 #include <openssl/evp.h>
+#include <openssl/hmac.h>
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -73,6 +79,9 @@ constexpr uint8_t RADIUS_ATTR_NAS_PORT       = 5;
 constexpr uint8_t RADIUS_ATTR_SERVICE_TYPE   = 6;
 constexpr uint8_t RADIUS_ATTR_REPLY_MESSAGE  = 18;
 constexpr uint8_t RADIUS_ATTR_NAS_IDENTIFIER = 32;
+// RFC 2869 §5.14 — Message-Authenticator, HMAC-MD5 (16 octets):
+constexpr uint8_t RADIUS_ATTR_MESSAGE_AUTHENTICATOR = 80;
+constexpr size_t  RADIUS_MSG_AUTH_LEN               = 16;
 
 // §5.6 — Service-Type values (used as the canonical role-mapping key):
 //   1  Login-User           → role 3 (NO_CONFIG) in the built-in default
@@ -168,6 +177,16 @@ struct Md5 {
     }
 };
 
+// HMAC-MD5 for the Message-Authenticator attribute (RFC 2869 §5.14).
+bool hmacMd5(const std::string& key, const std::vector<uint8_t>& data,
+             uint8_t out[16])
+{
+    unsigned int n = 0;
+    if (!HMAC(EVP_md5(), key.data(), static_cast<int>(key.size()),
+              data.data(), data.size(), out, &n)) return false;
+    return n == 16;
+}
+
 // ---------------------------------------------------------------------------
 // Config parser — /etc/xcesp/radius.conf
 // ---------------------------------------------------------------------------
@@ -184,6 +203,8 @@ struct Config {
     int                 retransmits    = 2;   // additional attempts per server
     std::string         serviceTypeMap;       // e.g. "6:1 7:2 1:3"
     std::string         nasIdentifier;        // optional; sent if non-empty
+    bool                requireMsgAuth = true; // reject replies without a valid
+                                              // Message-Authenticator
 };
 
 bool readConfig(const std::string& path, Config& cfg, std::string& err) {
@@ -226,6 +247,16 @@ bool readConfig(const std::string& path, Config& cfg, std::string& err) {
             cfg.serviceTypeMap = val;
         } else if (key == "nas-identifier") {
             cfg.nasIdentifier = val;
+        } else if (key == "require-message-authenticator") {
+            if (val == "yes" || val == "true" || val == "on") {
+                cfg.requireMsgAuth = true;
+            } else if (val == "no" || val == "false" || val == "off") {
+                cfg.requireMsgAuth = false;
+            } else {
+                err = path + ":" + std::to_string(lineNo) +
+                      ": require-message-authenticator must be yes or no";
+                return false;
+            }
         }
         // unknown keys silently ignored — forward-compatible
     }
@@ -346,8 +377,12 @@ bool buildAccessRequest(const Config& cfg, const std::string& user,
     }
     req.id = makeIdentifier();
 
-    // Build attribute list.
+    // Build attribute list.  Message-Authenticator goes first (Blast-RADIUS
+    // mitigation); its value is zero here and filled in once the packet is
+    // complete.
     std::vector<uint8_t> attrs;
+    const uint8_t zeroMac[RADIUS_MSG_AUTH_LEN] = {0};
+    pushAttr(attrs, RADIUS_ATTR_MESSAGE_AUTHENTICATOR, zeroMac, sizeof(zeroMac));
     pushAttrString(attrs, RADIUS_ATTR_USER_NAME, user);
 
     auto encPw = encryptUserPassword(password, cfg.secret, req.authenticator);
@@ -380,6 +415,14 @@ bool buildAccessRequest(const Config& cfg, const std::string& user,
     req.wire.push_back(static_cast<uint8_t>((lenBe >> 8) & 0xFF));
     req.wire.insert(req.wire.end(), req.authenticator, req.authenticator + 16);
     req.wire.insert(req.wire.end(), attrs.begin(), attrs.end());
+
+    // RFC 3579 §3.2: Message-Authenticator = HMAC-MD5(secret, whole packet
+    // with the Message-Authenticator value set to zero).
+    uint8_t mac[RADIUS_MSG_AUTH_LEN];
+    if (!hmacMd5(cfg.secret, req.wire, mac)) {
+        err = "HMAC-MD5 failed"; return false;
+    }
+    std::memcpy(&req.wire[RADIUS_HEADER_LEN + 2], mac, RADIUS_MSG_AUTH_LEN);
     return true;
 }
 
@@ -424,6 +467,43 @@ bool validateResponse(const std::vector<uint8_t>& pkt,
     uint8_t diff = 0;
     for (size_t i = 0; i < 16; ++i) diff |= expected[i] ^ pkt[4 + i];
     return diff == 0;
+}
+
+// Validate the reply's Message-Authenticator (RFC 3579 §3.2): HMAC-MD5
+// over the reply with the Request-Authenticator in the authenticator field
+// and the Message-Authenticator value zeroed.  Returns:
+//    1  exactly one Message-Authenticator, and it is valid
+//    0  none present
+//   -1  malformed, duplicated or invalid
+int checkReplyMessageAuthenticator(const std::vector<uint8_t>& pkt,
+                                   const uint8_t requestAuth[16],
+                                   const std::string& secret)
+{
+    if (pkt.size() < RADIUS_HEADER_LEN) return -1;
+    size_t len = (static_cast<size_t>(pkt[2]) << 8) | pkt[3];
+    if (len < RADIUS_HEADER_LEN || len > pkt.size()) return -1;
+    size_t macOff = 0;
+    for (size_t off = RADIUS_HEADER_LEN; off < len; ) {
+        if (off + 2 > len) return -1;
+        uint8_t l = pkt[off + 1];
+        if (l < 2 || off + l > len) return -1;
+        if (pkt[off] == RADIUS_ATTR_MESSAGE_AUTHENTICATOR) {
+            if (macOff != 0 || l != 2 + RADIUS_MSG_AUTH_LEN) return -1;
+            macOff = off + 2;
+        }
+        off += l;
+    }
+    if (macOff == 0) return 0;
+
+    std::vector<uint8_t> hashIn(pkt.begin(), pkt.begin() + len);
+    std::memcpy(&hashIn[4], requestAuth, 16);
+    std::memset(&hashIn[macOff], 0, RADIUS_MSG_AUTH_LEN);
+    uint8_t expected[RADIUS_MSG_AUTH_LEN];
+    if (!hmacMd5(secret, hashIn, expected)) return -1;
+    uint8_t diff = 0;
+    for (size_t i = 0; i < RADIUS_MSG_AUTH_LEN; ++i)
+        diff |= expected[i] ^ pkt[macOff + i];
+    return diff == 0 ? 1 : -1;
 }
 
 bool parseAccessReply(const std::vector<uint8_t>& pkt, AccessReply& r,
@@ -588,6 +668,21 @@ int radiusOneShot(int fd, const Config& cfg,
             // kill the exchange.
             continue;
         }
+        // Message-Authenticator: an invalid one is always discarded; a
+        // missing one only when require-message-authenticator is on (the
+        // default).  Without it an on-path attacker can forge an
+        // Access-Accept from an Access-Reject (Blast-RADIUS).
+        int ma = checkReplyMessageAuthenticator(pkt, req.authenticator,
+                                                cfg.secret);
+        if (ma < 0) {
+            errStr = "message-authenticator invalid (discarded)";
+            continue;
+        }
+        if (ma == 0 && cfg.requireMsgAuth) {
+            errStr = "message-authenticator missing (discarded; "
+                     "require-message-authenticator yes)";
+            continue;
+        }
         if (!parseAccessReply(pkt, reply, errStr)) return -1;
         if (reply.id != req.id) {
             errStr = "reply id does not match request";
@@ -630,9 +725,18 @@ int main(int /*argc*/, char* /*argv*/[]) {
     std::cerr << "\nXCESP RADIUS authentication\n";
     std::cerr << "Enter your RADIUS credentials below.\n";
 
+    // Test build only (`make test-radius`, -DXCESP_RADIUS_AUTH_TEST): the
+    // config path comes from the environment and the role is printed
+    // instead of exec'ing xcesp-login.  The shipped binary never has it.
+#ifdef XCESP_RADIUS_AUTH_TEST
+    const char* confPath = std::getenv("XCESP_RADIUS_TEST_CONF");
+    if (!confPath) confPath = "/etc/xcesp/radius.conf";
+#else
+    const char* confPath = "/etc/xcesp/radius.conf";
+#endif
     Config cfg;
     std::string err;
-    if (!readConfig("/etc/xcesp/radius.conf", cfg, err)) {
+    if (!readConfig(confPath, cfg, err)) {
         std::cerr << "configuration error: " << err << "\n";
         syslog(LOG_ERR, "config error: %s", err.c_str());
         return 1;
@@ -686,6 +790,10 @@ int main(int /*argc*/, char* /*argv*/[]) {
             syslog(LOG_NOTICE, "auth-ok user=%s server=%s service-type=%d role=%d",
                    user.c_str(), srv.host.c_str(), svcType, role);
 
+#ifdef XCESP_RADIUS_AUTH_TEST
+            std::cout << "auth-ok role=" << role << std::endl;
+            return 0;
+#endif
             // Hand off to xcesp-login (assembles the final xcespcli call).
             setenv("XCESP_AUDIT_USER",    user.c_str(),                  1);
             setenv("XCESP_ROLE_OVERRIDE", std::to_string(role).c_str(),  1);
