@@ -93,7 +93,7 @@ XCESPL2TP_LAUNCH := ../xcesp-l2tpv3d/contrib/scripts/xcesp-l2tpv3d-launch
 
 # ---------------------------------------------------------------------------
 
-.PHONY: all clean check-bins manifest
+.PHONY: all clean check-bins manifest test-radius
 
 all: $(TARBALL)
 
@@ -363,6 +363,10 @@ manifest:
 	    printf '{\n  "version": "$(PRJVERSION)",\n  "x86_64": "$(TARBALL)",\n  "sha256": {\n    "x86_64": "%s"\n  }\n}\n' "$$x86_sha" > MANIFEST.json; \
 	fi
 	@echo "Manifest ready:  MANIFEST.json"
+
+# xcesp-radius-auth against a local test RADIUS responder (ikata-agents#104).
+test-radius:
+	tests/radius/run-tests.sh
 
 clean:
 	rm -rf $(PKG_NAME) $(TARBALL) MANIFEST.json
