@@ -1,5 +1,19 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev21
+
+- Bundles xcespserver 1.1.1-dev13, xcespcli 1.1.1-dev11, xcespproc 1.1.1-dev9,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev2.  Forward merge of XCESPKG 1.0.11:
+  signed software (xcespserver installs only releases whose MANIFEST.json
+  carries a valid MANIFEST.json.sig; this unsigned pre-release needs
+  `[SOFTWARE] ALLOW_UNSIGNED_SOFTWARE = yes`, lab hosts only), `make sign`,
+  `xcesp-manifest.py`, `keys/`, RADIUS Message-Authenticator (#104), ISO kernel
+  purge (#106), #108 CSR quoted subject, #109 timer-commit restore.
+- Docs-sprint fixes: OSPF interface `auth-key` / `retransmit-interval` /
+  `transmit-delay` / `priority 0`, ospf `distance` / `rfc1583compatibility`,
+  NSSA `default-cost`, OSPFv3 stub areas, LDP `disable-establish-hello`; OSPF
+  show views read the routing service's real fields.  x86_64 only.
+
 ## 1.1.1-dev20
 
 - Bundles xcespserver 1.1.1-dev12, xcespcli 1.1.1-dev10, xcespproc 1.1.1-dev8,
