@@ -15,6 +15,7 @@ TAG="xcesp-modem:${VERSION}-arm64"
 OUT="$DOCKER_DIR/xcesp-modem-${VERSION}-arm64.tar"
 
 echo "==> saving $TAG -> $OUT"
+rm -f "$OUT"   # podman cannot overwrite a docker-archive
 podman save --format=docker-archive -o "$OUT" "$TAG"
 echo "==> $OUT ($(du -h "$OUT" | cut -f1))"
 sha256sum "$OUT"
