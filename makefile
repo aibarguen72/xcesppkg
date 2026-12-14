@@ -93,7 +93,7 @@ XCESPL2TP_LAUNCH := ../xcesp-l2tpv3d/contrib/scripts/xcesp-l2tpv3d-launch
 
 # ---------------------------------------------------------------------------
 
-.PHONY: all clean check-bins manifest sign
+.PHONY: all clean check-bins manifest sign test-radius
 
 all: $(TARBALL)
 
@@ -379,6 +379,10 @@ sign:
 	        echo "MANIFEST.json.sig verifies with $$k"; exit 0; fi; \
 	done; rm -f MANIFEST.json.sig; \
 	echo "sign: the signature does not verify with any keys/*.pub (wrong key?)"; exit 1
+
+# xcesp-radius-auth against a local test RADIUS responder (ikata-agents#104).
+test-radius:
+	tests/radius/run-tests.sh
 
 clean:
 	rm -rf $(PKG_NAME) $(TARBALL) MANIFEST.json MANIFEST.json.sig
