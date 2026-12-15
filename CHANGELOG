@@ -1,5 +1,17 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev22
+
+- Bundles xcespserver 1.1.1-dev14, xcespcli 1.1.1-dev12, xcespproc
+  1.1.1-dev10, xcespwdog 1.0.2, xcesp-on-rtr 1.1.1-dev6, xcesp-on-pw
+  1.1.1-dev3, xcesp-on-xc 1.1.1-dev5, xcespconfig 1.1.1-dev3, xcespweb
+  1.1.1-dev2, with the 1.1 documentation-sprint fixes: ICMP probe loss
+  threshold, interface names accepted by ping / dumprt / dump-file / probes,
+  bridge port re-attach, NHRP commit check, XFRM underlay name, streaming
+  action hangup fix, show-command formatter fixes (QoS, BFD, RIP, routes,
+  MAC table, MPLS LDP, BGP suppressed routes), SNMP sysDescr / sysObjectID
+  (1.0.12 forward merge).
+
 ## 1.1.1-dev21
 
 - Bundles xcespserver 1.1.1-dev13, xcespcli 1.1.1-dev11, xcespproc 1.1.1-dev9,
