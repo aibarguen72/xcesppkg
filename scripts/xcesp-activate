@@ -250,7 +250,7 @@ fi
 # manually re-runs install.sh.
 if [ -d "$MAINSW/mib" ]; then
     install -d -o root -g root -m 0755 /usr/share/snmp/mibs
-    for src in "$MAINSW/mib"/XCESP-MIB*.txt; do
+    for src in "$MAINSW/mib"/XCESP-MIB*.txt "$MAINSW/mib"/IKATA-*-MIB.txt; do
         [ -f "$src" ] || continue
         dst="/usr/share/snmp/mibs/$(basename "$src")"
         if [ ! -f "$dst" ] || ! cmp -s "$src" "$dst"; then

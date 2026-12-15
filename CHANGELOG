@@ -1,5 +1,17 @@
 # Changelog - xcesppkg
 
+## 1.0.12
+
+- Bundles xcespserver 1.0.6, xcespcli 1.0.5, xcespproc 1.0.8, xcespwdog 1.0.2:
+  SNMP sysDescr ("IKATA XCESP, Version <release>, <os> <arch>") and
+  sysObjectID (IKATA-PRODUCTS-MIB::xcesp, .1.3.6.1.4.1.43978.3.2.1) identify
+  XCESP instead of the generic host.
+- MIB files: new IKATA-PRODUCTS-MIB (product identities under
+  ikataSnmpAgentOIDs; xcesp = 43978.3.2.1, reported as sysObjectID) and
+  IKATA-SNMP-MIB (IKATA's top-level MIB, unchanged from CESProcessor), shipped
+  in mib/ and installed in /usr/share/snmp/mibs with XCESP-MIB (install.sh,
+  xcesp-activate).  The arm64 package now ships the mib/ directory too.
+
 ## 1.0.11
 
 - Bundles xcespserver 1.0.5, xcespcli 1.0.5, xcespproc 1.0.8, xcespwdog 1.0.2:

@@ -113,7 +113,7 @@ $(TARBALL): check-bins install.sh services/xcesp.service \
             scripts/xcesp-radius-auth.cpp \
             cfg/xcespserver.ini cfg/xcespproc.ini cfg/xcespwdog.ini \
             cfg/xcespserver.conf cfg/xcesp-snmpd.conf \
-            mib/XCESP-MIB.txt \
+            mib/XCESP-MIB.txt mib/IKATA-SNMP-MIB.txt mib/IKATA-PRODUCTS-MIB.txt \
             yang/ietf/ietf-system@2014-08-06.yang \
             python/pyproject.toml \
             $(XCESPL2TP_SRC)/pyproject.toml \
@@ -167,7 +167,7 @@ $(TARBALL): check-bins install.sh services/xcesp.service \
 
 	# --- MIB files (operator-side, shipped for installation on NMS hosts) ---
 	mkdir -p $(PKG_NAME)/mib
-	cp mib/XCESP-MIB.txt $(PKG_NAME)/mib/
+	cp mib/XCESP-MIB.txt mib/IKATA-SNMP-MIB.txt mib/IKATA-PRODUCTS-MIB.txt $(PKG_NAME)/mib/
 
 	# --- YANG modules (0.4.0+, for sysrepo --install at activate time).
 	# xcesp-activate's NETCONF block runs `sysrepoctl --install` for each
