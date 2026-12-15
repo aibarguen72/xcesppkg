@@ -1,0 +1,52 @@
+IKATA-SNMP-MIB DEFINITIONS ::= BEGIN
+
+--
+-- Top-level infrastructure of the ikata-SNMP enterprise MIB tree
+--
+
+IMPORTS
+    MODULE-IDENTITY, enterprises FROM SNMPv2-SMI;
+
+ikataSnmp MODULE-IDENTITY
+    LAST-UPDATED "201406300000Z"
+    ORGANIZATION "www.ikatanetworks.com"
+    CONTACT-INFO    
+	 "email:    contact@ikatanetworks.com"
+    DESCRIPTION
+	"Top-level infrastructure of the ikata-SNMP enterprise MIB tree"
+    REVISION     "201406300000Z"
+    DESCRIPTION
+	"First draft"
+    ::= { enterprises 43978}
+
+
+--
+--  ikata-SNMP enterprise-specific management objects
+--
+
+ikataSnmpObjects              OBJECT IDENTIFIER ::= {ikataSnmp 1}
+ikataSnmpExamples             OBJECT IDENTIFIER ::= {ikataSnmp 2}
+ikataSnmpEnumerations         OBJECT IDENTIFIER ::= {ikataSnmp 3}
+ikataSnmpModuleIDs            OBJECT IDENTIFIER ::= {ikataSnmpEnumerations 1}
+ikataSnmpAgentOIDs            OBJECT IDENTIFIER ::= {ikataSnmpEnumerations 2}
+ikataSnmpDomains              OBJECT IDENTIFIER ::= {ikataSnmpEnumerations 3}
+ikataSnmpExperimental         OBJECT IDENTIFIER ::= {ikataSnmp 9999}
+
+--
+--  Notifications
+--
+
+ikataSnmpNotificationPrefix   OBJECT IDENTIFIER ::= {ikataSnmp 4}
+ikataSnmpNotifications        OBJECT IDENTIFIER ::= {ikataSnmpNotificationPrefix 0}
+ikataSnmpNotificationObjects  OBJECT IDENTIFIER ::= {ikataSnmpNotificationPrefix 1}
+
+
+--
+--  Conformance
+--
+
+ikataSnmpConformance          OBJECT IDENTIFIER ::= {ikataSnmp 5}
+ikataSnmpCompliances          OBJECT IDENTIFIER ::= {ikataSnmpConformance 1}
+ikataSnmpGroups               OBJECT IDENTIFIER ::= {ikataSnmpConformance 2}
+
+END

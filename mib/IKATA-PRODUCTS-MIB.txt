@@ -1,0 +1,38 @@
+IKATA-PRODUCTS-MIB DEFINITIONS ::= BEGIN
+
+--
+-- Product registrations of the ikata-SNMP enterprise MIB tree: the values
+-- that IKATA products report as SNMPv2-MIB::sysObjectID.
+--
+
+IMPORTS
+    MODULE-IDENTITY, OBJECT-IDENTITY
+        FROM SNMPv2-SMI
+    ikataSnmpModuleIDs, ikataSnmpAgentOIDs
+        FROM IKATA-SNMP-MIB;
+
+ikataProductsMib MODULE-IDENTITY
+    LAST-UPDATED "202612150000Z"
+    ORGANIZATION "www.ikatanetworks.com"
+    CONTACT-INFO
+        "email:    contact@ikatanetworks.com"
+    DESCRIPTION
+        "Product registrations of the ikata-SNMP enterprise MIB tree.
+         Each IKATA product reports one of the OBJECT IDENTIFIERs below,
+         under ikataSnmpAgentOIDs, as SNMPv2-MIB::sysObjectID."
+    REVISION     "202612150000Z"
+    DESCRIPTION
+        "First version: registers XCESP."
+    ::= { ikataSnmpModuleIDs 1 }
+
+xcesp OBJECT-IDENTITY
+    STATUS      current
+    DESCRIPTION
+        "XCESP (software router, TDM pseudowire, TDM crossconnect and
+         modem emulation platform), every build and platform.
+         SNMPv2-MIB::sysDescr of an XCESP system reads
+         'IKATA XCESP, Version <release>, <os> <architecture>'.
+         The XCESP objects are defined in XCESP-MIB."
+    ::= { ikataSnmpAgentOIDs 1 }
+
+END

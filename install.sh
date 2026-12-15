@@ -630,7 +630,8 @@ if [ -d "$INSTALL_DIR/mib" ]; then
     # source for those).
     SYSTEM_MIB_DIR=/usr/share/snmp/mibs
     install -d -o root -g root -m 0755 "$SYSTEM_MIB_DIR"
-    for m in "$INSTALL_DIR/mib"/XCESP-MIB*.txt; do
+    # 1.0.12: also IKATA-SNMP-MIB / IKATA-PRODUCTS-MIB (sysObjectID).
+    for m in "$INSTALL_DIR/mib"/XCESP-MIB*.txt "$INSTALL_DIR/mib"/IKATA-*-MIB.txt; do
         [ -f "$m" ] || continue
         install -o root -g root -m 0644 "$m" "$SYSTEM_MIB_DIR/"
         info "  → $SYSTEM_MIB_DIR/$(basename "$m")"

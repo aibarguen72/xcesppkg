@@ -143,6 +143,10 @@ cp "$PKGDIR/scripts/xcesp-ipsec-vip-installer"   "$STAGING/scripts/"
 cp "$PKGDIR/scripts/xcesp-hostperms"             "$STAGING/scripts/"
 chmod +x "$STAGING/scripts/xcesp-hostperms"
 # ikata-agents#105: release-signing public keys (manual MANIFEST checks).
+# MIB files (1.0.12: the arm64 package shipped none; same set as x86).
+mkdir -p "$STAGING/mib"
+cp "$PKGDIR/mib/XCESP-MIB.txt" "$PKGDIR/mib/IKATA-SNMP-MIB.txt" \
+   "$PKGDIR/mib/IKATA-PRODUCTS-MIB.txt" "$STAGING/mib/"
 mkdir -p "$STAGING/keys" && cp "$PKGDIR/keys/README.md" "$STAGING/keys/"
 cp "$PKGDIR"/keys/*.pub "$STAGING/keys/" 2>/dev/null || true
 chmod +x "$STAGING/scripts/xcesp-activate" \
