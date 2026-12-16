@@ -480,11 +480,19 @@ stop_node()   { "$ENGINE" stop -t 40 "$(cname "$1")" >/dev/null; }
 remove_node() { "$ENGINE" rm -f -t 40 "$(cname "$1")" >/dev/null; }
 restart_node(){ "$ENGINE" restart -t 40 "$(cname "$1")" >/dev/null; }
 
+# Each file is written to a temporary file in the same directory and renamed
+# over the old one, so a reader (xNMS) never sees a partly written file.
 write_inventory() {
     mkdir -p "$STATE_DIR"
-    inventory csv   > "$STATE_DIR/inventory.csv"
-    inventory json  > "$STATE_DIR/inventory.json"
-    inventory hosts > "$STATE_DIR/hosts"
+    local f tmp
+    for f in csv:inventory.csv json:inventory.json hosts:hosts; do
+        tmp=$(mktemp "$STATE_DIR/.${f#*:}.XXXXXX")
+        if inventory "${f%%:*}" > "$tmp"; then
+            chmod 0644 "$tmp" && mv -f "$tmp" "$STATE_DIR/${f#*:}"
+        else
+            rm -f "$tmp"; return 1
+        fi
+    done
 }
 
 # Image -> XCESP version, read once per image from the image's files.

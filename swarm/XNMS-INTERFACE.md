@@ -159,6 +159,8 @@ deleted. Ceiling `SCALE_MAX_NODES`, step limit `SCALE_MAX_STEP` (default 1;
 a larger step requires `--expect <nodes>`), host-memory check
 `SCALE_MIN_FREE_MB`, one scale per swarm at a time. `xcesp-swarm scale`
 gains the same relative form and options for the operator (§3.1, §3.3).
+The inventory files are written atomically (§5). Interface accepted by
+xNMS on 2026-12-16, subject to the first root run on XNMS1.
 
 ## 0. Baseline
 
@@ -1022,7 +1024,7 @@ version 3 (optional):* a server-side guard against that (§9 point 4).
 
 ## 5. Inventory (request 5)
 
-`<state>/inventory.json` is written on every `up`, `scale` and `recreate` (not on `reset`, which changes nothing it lists). `scale +k` writes it again when the added devices are up, with their SSH host keys (§3.3).
+`<state>/inventory.json` is written on every `up`, `scale` and `recreate` (not on `reset`, which changes nothing it lists). `scale +k` writes it again when the added devices are up, with their SSH host keys (§3.3). Every write is atomic (4.4): the file is written under a temporary name in the same directory and renamed over the old one, so a reader sees either the previous or the new inventory, never a partial one.
 `xcesp-swarm inventory <swarm> --format json` prints the same data.
 
 **Stability rule.** Adding fields keeps `schema_version`. Renaming or
