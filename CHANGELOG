@@ -1,7 +1,17 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.1.1-dev23
 
+- Bundles xcespserver 1.1.1-dev15, xcespcli 1.1.1-dev13, xcespproc
+  1.1.1-dev11, xcespwdog 1.0.2, xcesp-on-rtr 1.1.1-dev6, xcesp-on-pw
+  1.1.1-dev3, xcesp-on-xc 1.1.1-dev6, xcespconfig 1.1.1-dev3, xcespweb
+  1.1.1-dev2, with the 1.1 documentation-sprint fixes: SNMP multi-column GET
+  crash and link-trap ifAdminStatus, audit off by default and recording of
+  --merge-config / --replace-config, role-2 merge refused on
+  management/aaa, CLI replies larger than the socket buffer, event-log
+  active alarms, AT+XMSISDN on host installations and the x86 container,
+  recording and loopback fixes; and xcesp-swarm `scale +k/-k` for xNMS
+  (XNMS-INTERFACE 4.4).
 - xcesp-swarm `scale` (XNMS-INTERFACE 4.4, §3.3; tested as root on XNMS1): relative steps
   `+k` / `-k` added after / removed from the highest device, compare-and-set
   `--expect`, one scale per swarm at a time (lock), `--max` ceiling,
