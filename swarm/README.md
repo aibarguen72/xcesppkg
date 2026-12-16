@@ -49,7 +49,8 @@ xcesp-swarm up preprod                 # networks + devices 1..N (8 in parallel)
 xcesp-swarm status preprod             # device, health, mgmt IP, CLI, CPU, mem
 xcesp-swarm monitor preprod            # live view, problems only (--all: every device)
 xcesp-swarm health preprod             # exit 0 = all up (cron / Nagios / CI)
-xcesp-swarm scale preprod 40           # grow or shrink
+xcesp-swarm scale preprod 40           # grow or shrink (state of removed devices kept)
+xcesp-swarm scale preprod +1 --fresh --wait --json   # one new device at the end, wait until up
 xcesp-swarm cli preprod 7              # xcespcli on preprod-007
 xcesp-swarm reset preprod 7 [--soft]   # back to the seed, wait until up
 xcesp-swarm recreate preprod 7|all     # apply changed networks / LINKS / ports (state kept)
@@ -232,9 +233,21 @@ sudo -u xnms sudo xcesp-swarm-delegate reset twins 7 --soft --json
 
 Delegated: `status`, `health`, `inventory`, `list` (delegated swarms only),
 `show`, `reset`, `restart <swarm> <dev>` and `secrets-key`. Never delegated: `exec`,
-`shell`, `log`, `install`, `init`, `up`, `down`, `scale`, `destroy`
-(a shell in a privileged device is root on the host). Every argument is
-checked; a refused call exits 2.
+`shell`, `log`, `install`, `init`, `up`, `down`, `destroy`, `scale` to an
+absolute count (a shell in a privileged device is root on the host). Every
+argument is checked; a refused call exits 2.
+
+Relative scaling (`XNMS-INTERFACE.md` §3.3) is delegated only for the swarms
+in `SCALE_SWARMS`, and only with `SCALE_MAX_NODES` set:
+
+```
+sed -i 's/^SCALE_SWARMS=.*/SCALE_SWARMS="preprod twins"/' /etc/xcesp-swarm/delegate.conf
+sudo -u xnms sudo -n xcesp-swarm-delegate scale preprod +1 --json   # fresh device, waits until up
+sudo -u xnms sudo -n xcesp-swarm-delegate scale preprod -1 --json   # highest device, state deleted
+```
+
+`SCALE_MAX_STEP` (default 1) allows larger steps; they need `--expect <nodes>`.
+An existing `delegate.conf` gets no `SCALE_*` keys from `install`: add them.
 
 ## Sandboxes for xNMS (`sandbox`)
 

@@ -28,8 +28,11 @@
 #       --force                  overwrite an existing definition
 #   up <swarm> [--nodes N]       create networks, create/start devices 1..N
 #   down <swarm>                 stop every device (containers + state kept)
-#   scale <swarm> <N>            set the device count: start new ones, remove
-#                                devices above N (their state is kept)
+#   scale <swarm> <N>|+<k>|-<k> [--expect <nodes>] [--max <nodes>] [--min-free <MiB>]
+#         [--fresh] [--purge] [--wait] [--timeout <sec>] [--json]
+#                                set the device count, or add / remove k devices
+#                                at the end (XNMS-INTERFACE §3.3); removed devices'
+#                                state is kept unless --purge
 #   destroy <swarm> [--purge] [--yes]
 #                                remove containers and networks; --purge also
 #                                deletes the state directories
@@ -979,16 +982,164 @@ cmd_down() {
     echo "$nodes" | for_nodes_parallel stop_node
 }
 
+# ------------------------------------------------------------------ scale
+# Memory size "512m", "1g", "123.4MB", "1.2GiB" -> MiB (integer); "" if unknown.
+to_mib() {
+    awk -v v="$1" 'BEGIN {
+        if (!match(v, /^[0-9.]+/)) exit
+        n = substr(v, 1, RLENGTH) + 0; u = tolower(substr(v, RLENGTH + 1))
+        f["b"] = 1 / 1048576; f[""] = 1
+        f["k"] = 1 / 1024;  f["kib"] = 1 / 1024;  f["kb"] = 1e3 / 1048576
+        f["m"] = 1;         f["mib"] = 1;         f["mb"] = 1e6 / 1048576
+        f["g"] = 1024;      f["gib"] = 1024;      f["gb"] = 1e9 / 1048576
+        f["t"] = 1048576;   f["tib"] = 1048576;   f["tb"] = 1e12 / 1048576
+        if (!(u in f)) exit
+        printf "%d\n", n * f[u] + 0.5 }'
+}
+# Memory one more device needs, in MiB: the MEMORY limit, else the mean use
+# of the running devices of the swarm, else 1024.
+device_mem_mib() {
+    local m
+    [ -n "$MEMORY" ] && m=$(to_mib "$MEMORY") && [ -n "$m" ] && { echo "$m"; return; }
+    m=$("$ENGINE" stats --no-stream --format '{{.Name}} {{.MemUsage}}' 2>/dev/null \
+        | awk -v p="xsw-$SWARM-" 'index($1, p) == 1 { print $2 }' \
+        | while read -r u; do to_mib "$u"; done | awk 'NF { s += $1; n++ } END { if (n) printf "%d\n", s / n }')
+    echo "${m:-1024}"
+}
+# Refusal of a scale request by the swarm's state (checked under the lock):
+# exit 2, one line, nothing changed.
+scale_refuse() { echo "xcesp-swarm: scale: $*" >&2; exit 2; }
+
+# scale <swarm> <N>|+<k>|-<k> [--expect <nodes>] [--max <nodes>] [--min-free <MiB>]
+#       [--fresh] [--purge] [--wait] [--timeout <sec>] [--json]
+# A relative step adds devices after the highest one or removes the highest
+# ones; devices are never taken out of the middle.  One scale per swarm at a
+# time (lock), and --expect makes it compare-and-set: refused unless NODES
+# is still the value the caller saw.  --fresh: a device being added starts
+# from an empty state dir (state kept by an earlier scale-down is deleted),
+# so it is seeded again and gets new SSH host keys and a new instance
+# identity.  --purge: the state of removed devices is deleted.  --wait: wait
+# until the added devices are up (first start done, SSH host keys written).
+# The inventory is rewritten before scale returns.
 cmd_scale() {
-    [ -n "${1:-}" ] || die "usage: scale <swarm> <N>"
-    set_nodes "$1"
-    cmd_up
-    local extra; extra=$(existing_nodes | awk -v n="$NODES" '$1 > n')
-    if [ -n "$extra" ]; then
-        echo "removing devices above $NODES (state kept in $STATE_DIR)"
-        echo "$extra" | for_nodes_parallel remove_node
+    local spec="${1:-}" expect="" max="" minfree="" fresh=0 purge=0 wait=0 tmo=180 json=0
+    [ -n "$spec" ] || die "usage: scale <swarm> <N>|+<k>|-<k> [--expect <nodes>] [--max <nodes>] [--min-free <MiB>] [--fresh] [--purge] [--wait] [--timeout <sec>] [--json]"
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --expect)   expect="${2:-}"; shift 2 || die "scale: --expect needs a number" ;;
+            --max)      max="${2:-}"; shift 2 || die "scale: --max needs a number" ;;
+            --min-free) minfree="${2:-}"; shift 2 || die "scale: --min-free needs MiB" ;;
+            --timeout)  tmo="${2:-}"; shift 2 || die "scale: --timeout needs seconds" ;;
+            --fresh) fresh=1; shift ;;
+            --purge) purge=1; shift ;;
+            --wait)  wait=1; shift ;;
+            --json)  json=1; shift ;;
+            *) die "scale: unknown option $1" ;;
+        esac
+    done
+    [[ "$spec" =~ ^[+-]?[0-9]{1,3}$ ]] || die "scale: count must be N, +k or -k"
+    [ -z "$expect" ] || [[ "$expect" =~ ^[0-9]{1,3}$ ]] || die "scale: bad --expect"
+    [ -z "$max" ] || [[ "$max" =~ ^[0-9]{1,3}$ ]] || die "scale: bad --max"
+    [ -z "$minfree" ] || [[ "$minfree" =~ ^[0-9]{1,7}$ ]] || die "scale: bad --min-free"
+    [[ "$tmo" =~ ^[0-9]+$ ]] && [ "$tmo" -ge 10 ] && [ "$tmo" -le 3600 ] || die "scale: --timeout must be 10..3600"
+    need_engine
+    mkdir -p "$STATE_DIR"
+    exec 8>"$STATE_DIR/.scale.lock"
+    flock -w 120 8 || scale_refuse "another scale of $SWARM is running"
+    # NODES as it is now, under the lock.
+    load_conf "$SWARM"
+    local from="$NODES" to
+    case "$spec" in
+        +*) to=$(( from + 10#${spec#+} )) ;;
+        -*) to=$(( from - 10#${spec#-} )) ;;
+        *)  to=$(( 10#$spec )) ;;
+    esac
+    [ -z "$expect" ] || [ "$expect" = "$from" ] \
+        || scale_refuse "$SWARM has $from devices, not $expect (--expect): nothing changed"
+    local lim=$(( MAX_NODES < 999 ? MAX_NODES : 999 ))
+    [ -z "$max" ] || [ "$max" -ge "$lim" ] || lim=$max
+    [ "$to" -ge 1 ] || scale_refuse "$SWARM would have $to devices (at least 1)"
+    # The ceiling limits growth only: a swarm above it may still shrink.
+    [ "$to" -le "$from" ] || [ "$to" -le "$lim" ] || scale_refuse "$SWARM would have $to devices (at most $lim)"
+    local t0 added=() removed=() i result=done rc=0
+    t0=$(date +%s%N)
+    if [ "$to" -gt "$from" ]; then
+        "$ENGINE" image exists "$IMAGE" || scale_refuse "image $IMAGE not loaded"
+        if [ -n "$minfree" ]; then
+            local avail per need
+            avail=$(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo)
+            per=$(device_mem_mib)
+            need=$(( (to - from) * per ))
+            [ $(( avail - need )) -ge "$minfree" ] \
+                || scale_refuse "host memory: ${avail} MiB available, $((to - from)) device(s) need ~${need} MiB, ${minfree} MiB must stay free"
+        fi
+        for ((i = from + 1; i <= to; i++)); do added+=("$i"); done
+        for i in "${added[@]}"; do
+            # A container left above NODES (an interrupted scale) is replaced.
+            ctr_exists "$(cname "$i")" && remove_node "$i"
+            if [ "$fresh" = 1 ] && [ -e "$STATE_DIR/$(hname "$i")" ]; then
+                as_ns rm -rf -- "$STATE_DIR/$(hname "$i")"
+            fi
+        done
+        set_nodes "$to"
+        ensure_networks >&2
+        local since; since=$(date +%s)
+        # 8>&-: conmon outlives us and must not hold the scale lock.
+        if ! printf '%s\n' "${added[@]}" | for_nodes_parallel start_node 8>&-; then
+            # All or nothing: the new devices are removed again, NODES restored.
+            printf '%s\n' "${added[@]}" | for_nodes_parallel remove_node 2>/dev/null || true
+            if [ "$fresh" = 1 ]; then
+                for i in "${added[@]}"; do as_ns rm -rf -- "$STATE_DIR/$(hname "$i")"; done
+            fi
+            set_nodes "$from"; write_inventory
+            die "scale: devices not created, $SWARM back to $from devices"
+        fi
         write_inventory
+        result=started
+        if [ "$wait" = 1 ]; then
+            result=up
+            local deadline=$(( $(date +%s) + tmo )) left
+            for i in "${added[@]}"; do
+                left=$(( deadline - $(date +%s) )); [ "$left" -ge 1 ] || left=1
+                wait_up "$i" "$IMAGE" "$left" "$since" || { result=timeout; rc=1; }
+            done
+            write_inventory   # now with the SSH host keys
+        fi
+    elif [ "$to" -lt "$from" ]; then
+        for ((i = from; i > to; i--)); do removed+=("$i"); done
+        set_nodes "$to"
+        for i in "${removed[@]}"; do
+            ctr_exists "$(cname "$i")" && remove_node "$i"
+            if [ "$purge" = 1 ] && [ -e "$STATE_DIR/$(hname "$i")" ]; then
+                as_ns rm -rf -- "$STATE_DIR/$(hname "$i")"
+            fi
+        done
+        write_inventory
+        result=removed
     fi
+    # Old form (absolute N, no flags): also start devices 1..N that are down
+    # and remove containers above N, as before.
+    if [[ "$spec" =~ ^[0-9]+$ ]] && [ "$fresh$purge$wait" = 000 ]; then
+        cmd_up >&2 8>&- || rc=1
+        local extra; extra=$(existing_nodes | awk -v n="$NODES" '$1 > n')
+        if [ -n "$extra" ]; then
+            echo "removing devices above $NODES (state kept in $STATE_DIR)" >&2
+            echo "$extra" | for_nodes_parallel remove_node || rc=1
+            write_inventory
+        fi
+    fi
+    local secs; secs=$(awk -v a="$t0" -v b="$(date +%s%N)" 'BEGIN { printf "%.1f", (b - a) / 1e9 }')
+    local na="" nr="" sep=""
+    for i in "${added[@]}"; do na+="$sep\"$(hname "$i")\""; sep=","; done; sep=""
+    for i in "${removed[@]}"; do nr+="$sep\"$(hname "$i")\""; sep=","; done
+    if [ "$json" = 1 ]; then
+        printf '{"swarm":"%s","from":%s,"nodes":%s,"added":[%s],"removed":[%s],"result":"%s","seconds":%s}\n' \
+            "$SWARM" "$from" "$NODES" "$na" "$nr" "$result" "$secs"
+    else
+        echo "swarm $SWARM: $from -> $NODES devices${added:+, added ${na//\"/}}${removed:+, removed ${nr//\"/}} ($result after ${secs} s)"
+    fi
+    return $rc
 }
 
 cmd_destroy() {
@@ -1169,8 +1320,19 @@ SANDBOX_SEED_ROOT=""
 SANDBOX_IDS="40-55"
 SANDBOX_MAX_NODES=20
 SANDBOX_MAX_TOTAL=30
+# Scaling (XNMS-INTERFACE §3.3): group xnms may add or remove devices at the
+# end of these swarms ("preprod twins"), one step at a time.  Empty = none.
+#   SCALE_MAX_NODES=60      most devices a scaled swarm may have (required)
+#   SCALE_MAX_STEP=1        most devices per call; above 1 needs --expect
+#   SCALE_MIN_FREE_MB=2048  host memory that must stay available after adding
+SCALE_SWARMS=""
+SCALE_MAX_NODES=60
+SCALE_MAX_STEP=1
+SCALE_MIN_FREE_MB=2048
 EOF
         chmod 0644 "$ETC/delegate.conf"
+    elif ! grep -q '^[[:space:]]*SCALE_SWARMS' "$ETC/delegate.conf"; then
+        echo "  note: $ETC/delegate.conf has no SCALE_* keys: scale is not delegated (XNMS-INTERFACE §3.3)"
     fi
     echo "installed /usr/local/sbin/xcesp-swarm-delegate and /etc/sudoers.d/xcesp-swarm"
     echo "  delegated swarms: $(sed -n 's/^DELEGATE_SWARMS=//p' "$ETC/delegate.conf") ($ETC/delegate.conf)"

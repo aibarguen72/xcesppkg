@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.3, 2026-12-11)
+# XCESP ↔ xNMS interface agreement (version 4.4 draft, 2026-12-16)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -146,6 +146,19 @@ swarms that name the same file share the key. Precedence: device seed
 key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
+
+**Changes in version 4.4** (draft for xNMS review; xNMS request of
+2026-12-16, owner-approved; xcesp-swarm on `next`, no new image): group
+`xnms` may grow or shrink the swarms listed in the new `delegate.conf` key
+`SCALE_SWARMS` (preprod and twins) by a relative step,
+`scale <swarm> +<k>|-<k>`, never to an absolute count. Devices are added
+after the highest one and removed from the highest down. An added device
+starts from a fresh state and the seed, and `+k` returns when it is up,
+with its SSH host keys in the inventory; a removed device's state is
+deleted. Ceiling `SCALE_MAX_NODES`, step limit `SCALE_MAX_STEP` (default 1;
+a larger step requires `--expect <nodes>`), host-memory check
+`SCALE_MIN_FREE_MB`, one scale per swarm at a time. `xcesp-swarm scale`
+gains the same relative form and options for the operator (§3.1, §3.3).
 
 ## 0. Baseline
 
@@ -641,7 +654,8 @@ is **not** delegated. Instead, `xcesp-swarm install` ships:
   the commands below, checks every argument (swarm and device names, no
   options other than those listed), and runs them only on the swarms listed
   in `/etc/xcesp-swarm/delegate.conf` (`DELEGATE_SWARMS="twins"`). The
-  preprod swarm is managed like field nodes and is not delegated. The file
+  preprod swarm is managed like field nodes and is not delegated, except
+  for its size (4.4, §3.3). The file
   is read, not sourced, and must be root-owned and not group or world
   writable; `install` writes it with nothing delegated. `xcesp-swarm` runs
   with an empty environment. A refused call exits 2; `list` shows only the
@@ -652,9 +666,10 @@ is **not** delegated. Instead, `xcesp-swarm install` ships:
 | Delegated | Not delegated |
 |---|---|
 | `status`, `health`, `inventory`, `list`, `show` (read only) | `exec`, `shell`, `install` |
-| `reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]`, where a seed is a name under `/etc/xcesp-swarm/seeds/`, not a path | `init`, `up`, `down`, `scale`, `destroy` |
+| `reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]`, where a seed is a name under `/etc/xcesp-swarm/seeds/`, not a path | `init`, `up`, `down`, `destroy` |
 | `restart <swarm> <dev>` | `log` (may show secrets), `recreate` |
 | `secrets-key <swarm> [<dev>\|all] [--json]` (4.3, §6.5) | |
+| `scale <swarm> +<k>\|-<k> [--expect <nodes>] [--timeout <sec>] [--json]`, only on the swarms in `SCALE_SWARMS` (4.4, §3.3) | `scale` to an absolute count |
 
 xNMS reaches every twin over SSH like a managed node, so nothing that runs
 inside a device is delegated.
@@ -732,6 +747,109 @@ staged seed (the id is free again). **`recreate`** applies a changed ports
 file only after a new `create` (the staged copy is taken at `create`).
 
 Refusals exit 2 with one `xcesp-swarm-delegate: …` line, as in §3.1.
+
+### 3.3 Growing and shrinking a swarm (4.4)
+
+*Built 2026-12-16 on `next` (draft for xNMS review). Not yet run on a root
+host: the first run on XNMS1 is part of the review.* Swarms serve the twins
+and lab/preproduction, never production (owner, 2026-12-16). An xNMS admin
+can add a device to a swarm and onboard it, or remove the last one:
+
+```
+sudo -n /usr/local/sbin/xcesp-swarm-delegate scale preprod +1 --json
+sudo -n /usr/local/sbin/xcesp-swarm-delegate scale preprod -1 --json
+sudo -n /usr/local/sbin/xcesp-swarm-delegate scale twins +3 --expect 12 --json
+```
+
+**Enabling and limits** — keys in the root-owned `delegate.conf`, read and
+never sourced (§3.1):
+
+| Key | Meaning |
+|---|---|
+| `SCALE_SWARMS` | swarms whose size group `xnms` may change, e.g. `"preprod twins"`; empty = none (the default). A swarm may be listed here without being in `DELEGATE_SWARMS`: only `scale` is then delegated for it. |
+| `SCALE_MAX_NODES` | most devices a scaled swarm may have after `+k`. Required: `scale` is refused while it is unset. A swarm above it can still shrink. |
+| `SCALE_MAX_STEP` | most devices one call adds or removes; default 1 |
+| `SCALE_MIN_FREE_MB` | host memory (MemAvailable) that must remain after the added devices; default 2048 |
+
+**Arguments.** The step is always relative, `+<k>` or `-<k>`, with
+`1 <= k <= SCALE_MAX_STEP`; an absolute count is refused. A step above 1
+requires `--expect <nodes>`, the device count the caller believes the
+swarm has: the call is refused, and nothing changes, when the swarm has
+another count. `--expect` is accepted with a step of 1 too, and is
+recommended whenever xNMS acts on a view it read earlier. `--timeout`
+(10..3600 s, default 180) bounds the wait of `+k`.
+
+**What `+k` does.** Under the swarm's scale lock (one `scale` per swarm at
+a time; a second call waits up to 120 s, then is refused):
+
+1. Checks `--expect`, the ceiling, the image, and the host memory: the
+   devices to add need the swarm's `MEMORY` limit each, or, without one,
+   the mean memory use of the swarm's running devices (1024 MiB when none
+   runs). Refused when MemAvailable minus that is below
+   `SCALE_MIN_FREE_MB`.
+2. Takes the next numbers after the highest device (`NODES+1` ..
+   `NODES+k`). State left in their state directories by an earlier
+   operator scale-down is deleted first, so every added device is new:
+   seeded, new SSH host keys, new instance identity.
+3. Creates the devices exactly as `up` does: config from the seed
+   (`<seed>/<swarm>-NNN/` when it exists, else `<seed>/default/`, with the
+   placeholders of §3), the secrets key by the precedence of §6.5 (seed
+   `fleet.key`, else the swarm's `FLEET_KEY`, written into the new `cfg/`
+   as `fleet.key`), `LICENSE_ENFORCE` of the swarm, its networks and
+   `LINKS` ends. If a device cannot be created, the devices of this call
+   are removed again and `NODES` is restored (exit 1).
+4. Writes the inventory, waits until every added device is up (CLI and
+   SSH answer and the first-start activation of the seed's users, keys and
+   AAA is done, as for `reset`), then writes the inventory again. The SSH
+   host keys are generated at the device's first start, so they are in
+   `inventory.json` when `+k` returns `up`. Expected time: that of a
+   container-path `reset` with the same seed (§3: 17–19 s with the twin
+   seed), plus the generation of the host keys; to be measured on XNMS1.
+
+**What `-k` does.** Removes the `k` highest devices (`NODES` down to
+`NODES-k+1`), never one from the middle, deletes their state directories
+(config, keys, logs, recordings), and writes the inventory. A later `+1`
+therefore brings the same number back as a new device. Removing a device
+does not touch the others: a `LINKS` end on a remaining device stays,
+without carrier, until its peer comes back.
+
+**Result.** One JSON line with `--json`, on stdout:
+
+```json
+{"swarm":"preprod","from":40,"nodes":41,"added":["preprod-041"],"removed":[],"result":"up","seconds":63.2}
+{"swarm":"preprod","from":41,"nodes":40,"added":[],"removed":["preprod-041"],"result":"removed","seconds":1.4}
+```
+
+`result` is `up` (all added devices up), `timeout` (created, not all up
+within `--timeout`; the devices stay, `NODES` stays raised, exit 1), or
+`removed`. Additive fields may follow (§5 stability rule).
+
+**Exit status.** 0 done; 1 failure or `timeout`; 2 refused, with one line
+on stderr: `xcesp-swarm-delegate: …` for arguments and policy (swarm not in
+`SCALE_SWARMS`, step, missing `--expect`), `xcesp-swarm: scale: …` for the
+checks made under the lock (`--expect` mismatch, ceiling, at least 1
+device, image, host memory, another scale still running). A refusal
+changes nothing.
+
+**Links.** Every device is created with all its `LINKS` ends, also those
+whose peer is above `NODES`. When `+1` creates the peer, its end joins the
+same link bridge and the link comes up; nothing else is needed. Exception:
+a lower device created before the link was added to `LINKS` lacks the end
+until `recreate` (operator, §4); `up` warns about it.
+
+**Notes.**
+
+* A new device gets a new instance identity. On a swarm with
+  `LICENSE_ENFORCE=true`, licence codes bound to an earlier device's
+  identity do not apply to it.
+* The operator's `xcesp-swarm scale <swarm> <N>` keeps its behaviour
+  (absolute count, state of removed devices kept). The relative form and
+  the options `--expect`, `--max`, `--min-free`, `--fresh`, `--purge`,
+  `--wait`, `--timeout`, `--json` are available to the operator too; the
+  delegate always passes `--fresh --wait` with `+k` and `--purge` with
+  `-k`.
+* Sandboxes (`sbx-*`) are not scaled: they are created with their size
+  (§3.2).
 
 ## 4. Ports and topology (request 3)
 
@@ -901,7 +1019,7 @@ version 3 (optional):* a server-side guard against that (§9 point 4).
 
 ## 5. Inventory (request 5)
 
-`<state>/inventory.json` is written on every `up`, `scale` and `recreate` (not on `reset`, which changes nothing it lists).
+`<state>/inventory.json` is written on every `up`, `scale` and `recreate` (not on `reset`, which changes nothing it lists). `scale +k` writes it again when the added devices are up, with their SSH host keys (§3.3).
 `xcesp-swarm inventory <swarm> --format json` prints the same data.
 
 **Stability rule.** Adding fields keeps `schema_version`. Renaming or
@@ -1190,6 +1308,10 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
 8. **Ports file and point-to-point `LINKS`.** *Built 2026-11-30 on `next`
    (tested rootless), plus `recreate`; ships in the next xcesppkg
    pre-release (xcesp-swarm runs from the checkout, no new image needed).*
+9. **Delegated `scale +k / -k`** (§3.3, 4.4). *Built 2026-12-16 on `next`;
+   ships in the next xcesppkg pre-release (xcesp-swarm runs from the
+   checkout; after the update, `xcesp-swarm install` installs the new
+   delegate). To be run on XNMS1 before xNMS builds against it.*
 
 ## 9. Decisions
 

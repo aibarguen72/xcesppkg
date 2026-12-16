@@ -2,6 +2,19 @@
 
 ## unreleased (next)
 
+- xcesp-swarm `scale` (XNMS-INTERFACE 4.4 draft, §3.3): relative steps
+  `+k` / `-k` added after / removed from the highest device, compare-and-set
+  `--expect`, one scale per swarm at a time (lock), `--max` ceiling,
+  `--min-free` host-memory check, `--fresh` (added devices start from an
+  empty state: seed, new host keys), `--purge` (removed devices' state
+  deleted), `--wait` (until the added devices are up, inventory rewritten
+  with their host keys), `--json` result line; a failed creation is rolled
+  back.  The absolute form keeps its behaviour.
+- xcesp-swarm-delegate: `scale <swarm> +k|-k` for group xnms on the swarms
+  in the new delegate.conf key `SCALE_SWARMS` (preprod, twins), with
+  `SCALE_MAX_NODES` (required), `SCALE_MAX_STEP` (default 1, larger steps
+  need `--expect`) and `SCALE_MIN_FREE_MB` (default 2048); `install` writes
+  the keys into a new delegate.conf.
 - Container image and installer ISO: add isc-dhcp-relay and kea-dhcp6-server
   (DHCP relay and DHCPv6 server could not run there), sshpass and
   openssh-client (password scp / sftp `copy`).

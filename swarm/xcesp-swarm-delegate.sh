@@ -15,6 +15,10 @@
 #   restart <swarm> <dev>
 #   secrets-key <swarm> [<dev>|all] [--json]   install the devices' secrets key
 #                      (seed fleet.key, else the swarm's FLEET_KEY), state kept
+#   scale <swarm> +<k>|-<k> [--expect <nodes>] [--timeout <sec>] [--json]
+#                      add k devices after the highest one (fresh state, seed,
+#                      wait until up) or remove the k highest (state deleted);
+#                      only swarms in SCALE_SWARMS (XNMS-INTERFACE §3.3)
 #   sandbox create sbx-<name> --nodes N --image xcesp:<tag> --seed-dir <dir>
 #                  [--nets "<n1> <n2>.."] [--links "<a>:<if>-<b>:<if> .."]
 #   sandbox up|down|destroy sbx-<name>
@@ -31,12 +35,19 @@
 #   SANDBOX_MAX_TOTAL=30       devices over all sandboxes
 #   SANDBOX_FLEET_KEY="xnms1"  secrets key of every sandbox: /etc/xcesp-swarm/
 #                     keys/<name>.key (XNMS-INTERFACE §6.5); empty = per-device keys
+# and `scale` (XNMS-INTERFACE §3.3) by these:
+#   SCALE_SWARMS="preprod twins"   swarms whose size may be changed; empty = none
+#   SCALE_MAX_NODES=60         most devices a scaled swarm may have (required)
+#   SCALE_MAX_STEP=1           most devices added or removed by one call (default 1;
+#                     a step above 1 needs --expect)
+#   SCALE_MIN_FREE_MB=2048     host memory that must stay available after adding
+#                     (default 2048)
 # Seed files are read as the calling user (sudo's SUDO_USER), never as
 # root: only <dir>/default/{xcespserver.conf,ports} and
 # <dir>/sbx-<name>-NNN/{xcespserver.conf,ports}, regular files (no
 # symlinks, nothing resolving outside <dir>), at most 1 MiB each, copied
 # into a root-owned staging dir (removed again when create is refused).  Sandboxes run with LICENSE_ENFORCE=false.
-# exec, shell, log, install, scale and init/up/down/destroy of other swarms
+# exec, shell, log, install, an absolute scale and init/up/down/destroy of other swarms
 # are never delegated: devices are privileged containers, so a shell in one
 # is root on the host.
 # Every argument is checked here; xcesp-swarm then runs with a clean
@@ -72,8 +83,12 @@ SB_IDS=$(conf_get SANDBOX_IDS '^[0-9]{1,2}-[0-9]{1,2}$')
 SB_MAX=$(conf_get SANDBOX_MAX_NODES '^[0-9]{1,3}$')
 SB_TOTAL=$(conf_get SANDBOX_MAX_TOTAL '^[0-9]{1,4}$')
 SB_KEY=$(conf_get SANDBOX_FLEET_KEY '^[a-z0-9][a-z0-9._-]{0,63}$')
-[ -n "${ALLOWED// /}" ] || [ -n "$SB_ROOT" ] \
-    || refuse "DELEGATE_SWARMS and SANDBOX_SEED_ROOT are empty in $CONF: nothing is delegated"
+SC_SWARMS=$(conf_get SCALE_SWARMS '^[a-z0-9 -]*$')
+SC_MAX=$(conf_get SCALE_MAX_NODES '^[0-9]{1,3}$')
+SC_STEP=$(conf_get SCALE_MAX_STEP '^[0-9]{1,3}$'); SC_STEP=${SC_STEP:-1}
+SC_FREE=$(conf_get SCALE_MIN_FREE_MB '^[0-9]{1,7}$'); SC_FREE=${SC_FREE:-2048}
+[ -n "${ALLOWED// /}" ] || [ -n "$SB_ROOT" ] || [ -n "${SC_SWARMS// /}" ] \
+    || refuse "DELEGATE_SWARMS, SANDBOX_SEED_ROOT and SCALE_SWARMS are empty in $CONF: nothing is delegated"
 
 is_sandbox() { [[ "$1" =~ ^sbx-[a-z0-9-]{1,20}$ ]] && [[ "$1" != *- ]]; }
 swarm_ok() {
@@ -88,6 +103,20 @@ swarm_ok() {
 }
 dev_ok() {   # 7, 007, <swarm>-007
     [[ "$2" =~ ^[0-9]{1,3}$ || "$2" =~ ^$1-[0-9]{3}$ ]] || refuse "bad device '$2'"
+}
+
+# Scaling: only the swarms in SCALE_SWARMS (sandboxes are re-created instead).
+scale_ok() {
+    local s="$1" a
+    [[ "$s" =~ ^[a-z][a-z0-9-]{0,23}$ ]] && [[ "$s" != *- ]] || refuse "bad swarm name '$s'"
+    ! is_sandbox "$s" || refuse "scale: sandboxes are not scaled (sandbox destroy + create)"
+    for a in $SC_SWARMS; do
+        if [ "$a" = "$s" ]; then
+            [ -f "$ETC/$s.conf" ] || refuse "swarm '$s' is not defined"
+            return 0
+        fi
+    done
+    refuse "scale: swarm '$s' is not in SCALE_SWARMS ($CONF)"
 }
 
 run()    { exec env -i PATH="$PATH" LANG=C.UTF-8 HOME=/root "$SWARM_BIN" "$@"; }
@@ -271,6 +300,31 @@ case "$cmd" in
             shift
         done
         run "${args[@]}" ;;
+    scale)
+        [ $# -ge 2 ] || refuse "usage: scale <swarm> +<k>|-<k> [--expect <nodes>] [--timeout <sec>] [--json]"
+        scale_ok "$1"
+        [ -n "$SC_MAX" ] || refuse "scale: SCALE_MAX_NODES must be set in $CONF"
+        [[ "$2" =~ ^[+-][0-9]{1,3}$ ]] || refuse "scale: the step must be +<k> or -<k> (no absolute count)"
+        k=$(( 10#${2:1} ))
+        [ "$k" -ge 1 ] && [ "$k" -le "$SC_STEP" ] || refuse "scale: step 1..$SC_STEP (SCALE_MAX_STEP)"
+        args=(scale "$1" "$2" --max "$SC_MAX"); expect=""
+        if [ "${2:0:1}" = + ]; then args+=(--fresh --wait --min-free "$SC_FREE"); else args+=(--purge); fi
+        shift 2
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --json) args+=(--json); shift ;;
+                --expect)
+                    [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]{1,3}$ ]] || refuse "scale: --expect needs the device count"
+                    expect="$2"; args+=(--expect "$2"); shift 2 ;;
+                --timeout)
+                    [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]{2,4}$ ]] && [ "$2" -le 3600 ] \
+                        || refuse "scale: --timeout needs 10..3600"
+                    args+=(--timeout "$2"); shift 2 ;;
+                *) refuse "scale: option '$1' is not delegated" ;;
+            esac
+        done
+        [ "$k" = 1 ] || [ -n "$expect" ] || refuse "scale: a step above 1 needs --expect <nodes>"
+        run "${args[@]}" ;;
     sandbox)
         sb_enabled
         sub="${1:-}"; [ $# -gt 0 ] && shift
@@ -297,5 +351,5 @@ case "$cmd" in
     ""|help|-h|--help)
         sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
     *)
-        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, secrets-key, sandbox)" ;;
+        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, secrets-key, scale, sandbox)" ;;
 esac
