@@ -38,10 +38,11 @@ RUN apt-get update && apt-get upgrade -y \
         python3 python3-venv \
         frr frr-pythontools strongswan-swanctl strongswan-charon \
         iproute2 iptables procps sudo libcap2-bin kmod util-linux \
-        isc-dhcp-client dnsmasq-base chrony hostapd wpasupplicant \
+        isc-dhcp-client isc-dhcp-relay kea-dhcp6-server \
+        dnsmasq-base chrony hostapd wpasupplicant \
         libopus0 libspandsp2t64 libspeexdsp1 \
         tcpdump curl ca-certificates iputils-ping ethtool bridge-utils \
-        openssh-server \
+        openssh-server openssh-client sshpass \
     && find /var/lib/apt/lists -type f ! -name '*frrouting*_Packages*' -delete \
     && rm -f /etc/ssh/ssh_host_* \
     && dpkg-query -W -f='${Version}' frr | grep -q '^10\.7\.' \

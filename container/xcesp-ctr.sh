@@ -3,8 +3,8 @@
 #
 # One image (xcesp:<version>), any number of instances: each instance is a
 # container `xcesp-<name>` with its own state directory on the host (config,
-# runtime state, files, logs) and a fixed MAC address (licences are bound to
-# it).  All instances join the podman network `xcesp-lab`, so they reach each
+# runtime state, files, logs) and a fixed MAC address.  Licences are bound to
+# the instance machine-id, not to the MAC.  All instances join the network `xcesp-lab`, so they reach each
 # other (pseudowires, trunks, routing) as separate systems would.
 #
 # Usage: xcesp-ctr.sh <command> [args]
@@ -45,7 +45,10 @@ need_name() { [ -n "${1:-}" ] || die "instance name required"; case "$1" in *[!A
 
 latest_image() {
     "$ENGINE" images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null \
-        | grep -E '(^|/)xcesp:[0-9]' | sed 's|^localhost/||' | sort -t: -k2 -V | tail -1
+        | grep -E '(^|/)xcesp:[0-9]' | sed 's|^localhost/||' \
+        | awk -F: '{ t=$2; k=t; if (k !~ /-/) k=k"-p"; print k"\t"$0 }' \
+        | sort -t"$(printf '\t')" -k1,1 -V | tail -1 | cut -f2
+    # (a GA tag such as 1.1.1 sorts after its 1.1.1-devN builds and before 1.1.1-sN rebuilds)
 }
 
 # Locally administered, stable per instance name: 02:58:43 ("XC") + 3 bytes.
@@ -85,7 +88,8 @@ cmd_start() {
     mkdir -p "$state/cfg" "$state/lib" "$state/dsk" "$state/log"
     local netopt=(--network "$net")
     if [ "$net" != host ]; then
-        "$ENGINE" network exists "$net" 2>/dev/null || "$ENGINE" network create "$net" >/dev/null
+        # "network inspect" works with podman and docker ("network exists" is podman only)
+        "$ENGINE" network inspect "$net" >/dev/null 2>&1 || "$ENGINE" network create "$net" >/dev/null
         netopt+=(--mac-address "$(mac_for "$name")")
         [ -n "$ip" ] && netopt+=(--ip "$ip")
     fi
@@ -100,7 +104,7 @@ cmd_start() {
         -v /lib/modules:/lib/modules:ro \
         "$image" >/dev/null
     echo "instance $name: container $(cname "$name"), image $image, state $state"
-    [ "$net" != host ] && echo "  network $net, MAC $(mac_for "$name") (licences are bound to it)"
+    [ "$net" != host ] && echo "  network $net, MAC $(mac_for "$name")"
     [ -n "$webp" ] && echo "  web interface: http://<this host>:$webp/ (enable it with management web)"
     echo "  configure: xcesp-ctr.sh cli $name"
 }

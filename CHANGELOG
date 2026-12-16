@@ -1,5 +1,15 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- Container image and installer ISO: add isc-dhcp-relay and kea-dhcp6-server
+  (DHCP relay and DHCPv6 server could not run there), sshpass and
+  openssh-client (password scp / sftp `copy`).
+- xcesp-ctr.sh: works with Docker from the second instance on (`network
+  inspect` instead of the Podman-only `network exists`); the newest image
+  ranks a GA tag after its -devN builds; the start message no longer says
+  that licences are bound to the MAC (they are bound to the machine-id).
+
 ## 1.1.1-dev22
 
 - Bundles xcespserver 1.1.1-dev14, xcespcli 1.1.1-dev12, xcespproc
