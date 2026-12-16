@@ -477,7 +477,18 @@ start_node() {
 }
 
 stop_node()   { "$ENGINE" stop -t 40 "$(cname "$1")" >/dev/null; }
-remove_node() { "$ENGINE" rm -f -t 40 "$(cname "$1")" >/dev/null; }
+# Success = the container is gone afterwards.  podman can report an error
+# after it has removed the container (netavark teardown racing conmon's own
+# cleanup: "setns: IO error: Invalid argument"); that is only a warning.
+remove_node() {
+    local c err; c=$(cname "$1")
+    err=$("$ENGINE" rm -f -t 40 "$c" 2>&1 >/dev/null) && return 0
+    if ctr_exists "$c"; then
+        echo "$(hname "$1"): not removed: $(echo "$err" | tail -1)" >&2
+        return 1
+    fi
+    warn "$(hname "$1"): removed; podman reported: $(echo "$err" | tail -1)"
+}
 restart_node(){ "$ENGINE" restart -t 40 "$(cname "$1")" >/dev/null; }
 
 # Each file is written to a temporary file in the same directory and renamed
@@ -1073,8 +1084,11 @@ cmd_scale() {
     [ "$to" -ge 1 ] || scale_refuse "$SWARM would have $to devices (at least 1)"
     # The ceiling limits growth only: a swarm above it may still shrink.
     [ "$to" -le "$from" ] || [ "$to" -le "$lim" ] || scale_refuse "$SWARM would have $to devices (at most $lim)"
-    local t0 added=() removed=() i result=done rc=0
+    local t0 added=() removed=() left=() i result=done rc=0
     t0=$(date +%s%N)
+    # From here on NODES may change: whatever happens, the inventory files
+    # match NODES and the containers when scale returns.
+    trap 'write_inventory >/dev/null 2>&1 || true' EXIT
     if [ "$to" -gt "$from" ]; then
         "$ENGINE" image exists "$IMAGE" || scale_refuse "image $IMAGE not loaded"
         if [ -n "$minfree" ]; then
@@ -1118,16 +1132,21 @@ cmd_scale() {
             write_inventory   # now with the SSH host keys
         fi
     elif [ "$to" -lt "$from" ]; then
-        for ((i = from; i > to; i--)); do removed+=("$i"); done
+        local gone=()
+        for ((i = from; i > to; i--)); do gone+=("$i"); done
         set_nodes "$to"
-        for i in "${removed[@]}"; do
-            ctr_exists "$(cname "$i")" && remove_node "$i"
+        result=removed
+        for i in "${gone[@]}"; do
+            if ctr_exists "$(cname "$i")" && ! remove_node "$i"; then
+                # Still there: keep its state; `up` lists it as above NODES.
+                left+=("$i"); result=failed; rc=1; continue
+            fi
+            removed+=("$i")
             if [ "$purge" = 1 ] && [ -e "$STATE_DIR/$(hname "$i")" ]; then
-                as_ns rm -rf -- "$STATE_DIR/$(hname "$i")"
+                as_ns rm -rf -- "$STATE_DIR/$(hname "$i")" || { result=failed; rc=1; }
             fi
         done
         write_inventory
-        result=removed
     fi
     # Old form (absolute N, no flags): also start devices 1..N that are down
     # and remove containers above N, as before.
@@ -1141,14 +1160,15 @@ cmd_scale() {
         fi
     fi
     local secs; secs=$(awk -v a="$t0" -v b="$(date +%s%N)" 'BEGIN { printf "%.1f", (b - a) / 1e9 }')
-    local na="" nr="" sep=""
+    local na="" nr="" nl="" sep=""
     for i in "${added[@]}"; do na+="$sep\"$(hname "$i")\""; sep=","; done; sep=""
-    for i in "${removed[@]}"; do nr+="$sep\"$(hname "$i")\""; sep=","; done
+    for i in "${removed[@]}"; do nr+="$sep\"$(hname "$i")\""; sep=","; done; sep=""
+    for i in "${left[@]}"; do nl+="$sep\"$(hname "$i")\""; sep=","; done
     if [ "$json" = 1 ]; then
-        printf '{"swarm":"%s","from":%s,"nodes":%s,"added":[%s],"removed":[%s],"result":"%s","seconds":%s}\n' \
-            "$SWARM" "$from" "$NODES" "$na" "$nr" "$result" "$secs"
+        printf '{"swarm":"%s","from":%s,"nodes":%s,"added":[%s],"removed":[%s],"result":"%s","seconds":%s,"left":[%s]}\n' \
+            "$SWARM" "$from" "$NODES" "$na" "$nr" "$result" "$secs" "$nl"
     else
-        echo "swarm $SWARM: $from -> $NODES devices${added:+, added ${na//\"/}}${removed:+, removed ${nr//\"/}} ($result after ${secs} s)"
+        echo "swarm $SWARM: $from -> $NODES devices${added:+, added ${na//\"/}}${removed:+, removed ${nr//\"/}}${left:+, NOT removed ${nl//\"/}} ($result after ${secs} s)"
     fi
     return $rc
 }

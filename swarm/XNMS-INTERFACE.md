@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.4, 2026-12-16)
+# XCESP ↔ xNMS interface agreement (version 4.4.1, 2026-12-16)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -146,6 +146,13 @@ swarms that name the same file share the key. Precedence: device seed
 key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
+
+**Changes in version 4.4.1** (fix, xNMS report of 2026-12-16): `scale -k`
+stopped half-way when the container engine reported an error while
+removing a device that it had in fact removed: `NODES` was lowered, but the
+state was not deleted and the inventory not rewritten. A device now counts
+as removed when its container is gone; the inventory is always rewritten;
+a device that really cannot be removed gives `"result":"failed"` (§3.3).
 
 **Changes in version 4.4** (xNMS request of 2026-12-16, owner-approved;
 accepted by xNMS after the first root run on XNMS1, 2026-12-16;
@@ -832,13 +839,25 @@ without carrier, until its peer comes back.
 **Result.** One JSON line with `--json`, on stdout:
 
 ```json
-{"swarm":"preprod","from":40,"nodes":41,"added":["preprod-041"],"removed":[],"result":"up","seconds":63.2}
-{"swarm":"preprod","from":41,"nodes":40,"added":[],"removed":["preprod-041"],"result":"removed","seconds":1.4}
+{"swarm":"preprod","from":40,"nodes":41,"added":["preprod-041"],"removed":[],"result":"up","seconds":63.2,"left":[]}
+{"swarm":"preprod","from":41,"nodes":40,"added":[],"removed":["preprod-041"],"result":"removed","seconds":1.4,"left":[]}
 ```
 
 `result` is `up` (all added devices up), `timeout` (created, not all up
-within `--timeout`; the devices stay, `NODES` stays raised, exit 1), or
-`removed`. Additive fields may follow (§5 stability rule).
+within `--timeout`; the devices stay, `NODES` stays raised, exit 1),
+`removed`, or `failed` (4.4.1: `-k` could not remove a device; `NODES` is
+lowered, the device that is still there is listed in the additive field
+`left`, not in `removed`, keeps its state and is listed by `up` as above
+`NODES`, exit 1). `left` (4.4.1) is always present, `[]` unless `failed`. Additive fields may follow (§5 stability
+rule).
+
+Whatever the outcome, the inventory files match `NODES` and the containers
+when `scale` returns (4.4.1). A device counts as removed when its container
+no longer exists: an error that the container engine reports after it has
+removed the container (seen on XNMS1: `netavark: setns: IO error: Invalid
+argument` during the network teardown) is printed as a warning on stderr.
+This holds for every command that removes devices (`scale`, `recreate`,
+`destroy`).
 
 **Exit status.** 0 done; 1 failure or `timeout`; 2 refused, with one line
 on stderr: `xcesp-swarm-delegate: …` for arguments and policy (swarm not in
