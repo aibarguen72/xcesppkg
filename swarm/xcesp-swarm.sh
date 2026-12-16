@@ -1124,10 +1124,10 @@ cmd_scale() {
         result=started
         if [ "$wait" = 1 ]; then
             result=up
-            local deadline=$(( $(date +%s) + tmo )) left
+            local deadline=$(( $(date +%s) + tmo )) remain
             for i in "${added[@]}"; do
-                left=$(( deadline - $(date +%s) )); [ "$left" -ge 1 ] || left=1
-                wait_up "$i" "$IMAGE" "$left" "$since" || { result=timeout; rc=1; }
+                remain=$(( deadline - $(date +%s) )); [ "$remain" -ge 1 ] || remain=1
+                wait_up "$i" "$IMAGE" "$remain" "$since" || { result=timeout; rc=1; }
             done
             write_inventory   # now with the SSH host keys
         fi

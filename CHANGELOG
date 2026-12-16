@@ -10,6 +10,9 @@
   `"result":"failed"` and is listed in the new `left` field; the inventory
   is rewritten on every exit of `scale`.  `recreate`, `destroy` and the
   `+k` rollback use the same removal check.
+- xcesp-swarm `scale +k --wait`: the JSON `left` field was `["<swarm>-300"]`
+  (the wait loop's remaining-seconds variable was also named `left`, the
+  array of devices not removed); it is `[]` again.
 
 ## 1.1.1-dev23
 
