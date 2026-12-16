@@ -997,14 +997,17 @@ to_mib() {
         printf "%d\n", n * f[u] + 0.5 }'
 }
 # Memory one more device needs, in MiB: the MEMORY limit, else the mean use
-# of the running devices of the swarm, else 1024.
+# of the running devices of the swarm but at least 512 (podman stats can
+# report far less than a device needs once its services start), else 1024.
 device_mem_mib() {
     local m
     [ -n "$MEMORY" ] && m=$(to_mib "$MEMORY") && [ -n "$m" ] && { echo "$m"; return; }
     m=$("$ENGINE" stats --no-stream --format '{{.Name}} {{.MemUsage}}' 2>/dev/null \
         | awk -v p="xsw-$SWARM-" 'index($1, p) == 1 { print $2 }' \
         | while read -r u; do to_mib "$u"; done | awk 'NF { s += $1; n++ } END { if (n) printf "%d\n", s / n }')
-    echo "${m:-1024}"
+    m=${m:-1024}
+    [ "$m" -ge 512 ] || m=512
+    echo "$m"
 }
 # Refusal of a scale request by the swarm's state (checked under the lock):
 # exit 2, one line, nothing changed.

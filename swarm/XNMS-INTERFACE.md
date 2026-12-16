@@ -750,8 +750,10 @@ Refusals exit 2 with one `xcesp-swarm-delegate: …` line, as in §3.1.
 
 ### 3.3 Growing and shrinking a swarm (4.4)
 
-*Built 2026-12-16 on `next` (draft for xNMS review). Not yet run on a root
-host: the first run on XNMS1 is part of the review.* Swarms serve the twins
+*Built 2026-12-16 on `next` (draft for xNMS review). `xcesp-swarm scale`
+tested rootless on 2026-12-16 (2 → 3 → 2 → 3 devices with a link and a
+swarm key; refusals; lock release). The delegate runs only as root: its
+first run on XNMS1 is part of the review.* Swarms serve the twins
 and lab/preproduction, never production (owner, 2026-12-16). An xNMS admin
 can add a device to a swarm and onboard it, or remove the last one:
 
@@ -784,8 +786,8 @@ a time; a second call waits up to 120 s, then is refused):
 
 1. Checks `--expect`, the ceiling, the image, and the host memory: the
    devices to add need the swarm's `MEMORY` limit each, or, without one,
-   the mean memory use of the swarm's running devices (1024 MiB when none
-   runs). Refused when MemAvailable minus that is below
+   the mean memory use of the swarm's running devices, at least 512 MiB
+   (1024 MiB when none runs). Refused when MemAvailable minus that is below
    `SCALE_MIN_FREE_MB`.
 2. Takes the next numbers after the highest device (`NODES+1` ..
    `NODES+k`). State left in their state directories by an earlier
@@ -802,9 +804,10 @@ a time; a second call waits up to 120 s, then is refused):
    SSH answer and the first-start activation of the seed's users, keys and
    AAA is done, as for `reset`), then writes the inventory again. The SSH
    host keys are generated at the device's first start, so they are in
-   `inventory.json` when `+k` returns `up`. Expected time: that of a
-   container-path `reset` with the same seed (§3: 17–19 s with the twin
-   seed), plus the generation of the host keys; to be measured on XNMS1.
+   `inventory.json` when `+k` returns `up`. Measured rootless with the
+   image defaults: `+1` returned `up` after 12.6 and 19.1 s, `-1` after
+   14.4 s (the device's orderly stop). With the twin seed on XNMS1: to be
+   measured.
 
 **What `-k` does.** Removes the `k` highest devices (`NODES` down to
 `NODES-k+1`), never one from the middle, deletes their state directories
