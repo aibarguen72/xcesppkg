@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.4 draft, 2026-12-16)
+# XCESP ↔ xNMS interface agreement (version 4.4, 2026-12-16)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -147,8 +147,9 @@ key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
 
-**Changes in version 4.4** (draft for xNMS review; xNMS request of
-2026-12-16, owner-approved; xcesp-swarm on `next`, no new image): group
+**Changes in version 4.4** (xNMS request of 2026-12-16, owner-approved;
+accepted by xNMS after the first root run on XNMS1, 2026-12-16;
+xcesp-swarm on `next`, ships in xcesppkg 1.1.1-dev23, no new image): group
 `xnms` may grow or shrink the swarms listed in the new `delegate.conf` key
 `SCALE_SWARMS` (preprod and twins) by a relative step,
 `scale <swarm> +<k>|-<k>`, never to an absolute count. Devices are added
@@ -159,8 +160,7 @@ deleted. Ceiling `SCALE_MAX_NODES`, step limit `SCALE_MAX_STEP` (default 1;
 a larger step requires `--expect <nodes>`), host-memory check
 `SCALE_MIN_FREE_MB`, one scale per swarm at a time. `xcesp-swarm scale`
 gains the same relative form and options for the operator (§3.1, §3.3).
-The inventory files are written atomically (§5). Interface accepted by
-xNMS on 2026-12-16, subject to the first root run on XNMS1.
+The inventory files are written atomically (§5).
 
 ## 0. Baseline
 
@@ -752,10 +752,11 @@ Refusals exit 2 with one `xcesp-swarm-delegate: …` line, as in §3.1.
 
 ### 3.3 Growing and shrinking a swarm (4.4)
 
-*Built 2026-12-16 on `next` (draft for xNMS review). `xcesp-swarm scale`
-tested rootless on 2026-12-16 (2 → 3 → 2 → 3 devices with a link and a
-swarm key; refusals; lock release). The delegate runs only as root: its
-first run on XNMS1 is part of the review.* Swarms serve the twins
+*Built 2026-12-16 on `next`, ships in xcesppkg 1.1.1-dev23. `xcesp-swarm
+scale` tested rootless (2 → 3 → 2 → 3 devices with a link and a swarm key;
+refusals; lock release); the delegate tested as root on XNMS1 by xNMS
+(refusals, `preprod +1` to 53 devices with SSH key login, `-1` back to
+52).* Swarms serve the twins
 and lab/preproduction, never production (owner, 2026-12-16). An xNMS admin
 can add a device to a swarm and onboard it, or remove the last one:
 
@@ -806,10 +807,20 @@ a time; a second call waits up to 120 s, then is refused):
    SSH answer and the first-start activation of the seed's users, keys and
    AAA is done, as for `reset`), then writes the inventory again. The SSH
    host keys are generated at the device's first start, so they are in
-   `inventory.json` when `+k` returns `up`. Measured rootless with the
-   image defaults: `+1` returned `up` after 12.6 and 19.1 s, `-1` after
-   14.4 s (the device's orderly stop). With the twin seed on XNMS1: to be
-   measured.
+   `inventory.json` when `+k` returns `up`.
+
+   **Expected time.** It grows with the number of devices on the host:
+
+   | Where | `+1` | `-1` |
+   |---|---|---|
+   | Rootless, 2–3 devices, image defaults | 12.6–19.1 s | 14.4 s |
+   | XNMS1, preprod 52 → 53 (72 devices running on the host), preprod seed | 95.1 s | 55.9 s |
+
+   Each inventory write reads every device of the swarm (its image and
+   host keys) with separate container-engine calls, and `+k` writes the
+   inventory twice; the engine also answers more slowly with many
+   containers. `-1` includes the device's orderly stop. Use
+   `--timeout 300` for `+1` on a large swarm.
 
 **What `-k` does.** Removes the `k` highest devices (`NODES` down to
 `NODES-k+1`), never one from the middle, deletes their state directories
@@ -1313,10 +1324,11 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
 8. **Ports file and point-to-point `LINKS`.** *Built 2026-11-30 on `next`
    (tested rootless), plus `recreate`; ships in the next xcesppkg
    pre-release (xcesp-swarm runs from the checkout, no new image needed).*
-9. **Delegated `scale +k / -k`** (§3.3, 4.4). *Built 2026-12-16 on `next`;
-   ships in the next xcesppkg pre-release (xcesp-swarm runs from the
-   checkout; after the update, `xcesp-swarm install` installs the new
-   delegate). To be run on XNMS1 before xNMS builds against it.*
+9. **Delegated `scale +k / -k`** (§3.3, 4.4). *Built 2026-12-16 on `next`,
+   tested as root on XNMS1 by xNMS; ships in xcesppkg 1.1.1-dev23
+   (xcesp-swarm runs from the checkout; after the update, `xcesp-swarm
+   install` installs the new delegate; the `SCALE_*` keys are added to an
+   existing `delegate.conf` by hand).*
 
 ## 9. Decisions
 
