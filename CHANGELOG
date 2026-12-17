@@ -1,7 +1,18 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.1.1-dev24
 
+- Bundles xcespserver 1.1.1-dev15, xcespcli 1.1.1-dev14, xcespproc
+  1.1.1-dev12, xcespwdog 1.0.2, xcesp-on-rtr 1.1.1-dev7, xcesp-on-pw
+  1.1.1-dev3, xcesp-on-xc 1.1.1-dev7, xcespconfig 1.1.1-dev3, xcespweb
+  1.1.1-dev2, with the XCESPKG 1.0.13 fixes merged forward (BGP
+  address-family-only peer options and ECMP `maximum-paths` #100, serial
+  modem DTE at `dte-serial-baud`, role-2 `--merge-config` AAA gate sees
+  deletions), BGP listen ranges whose group has no remote AS refused at
+  commit (#115), the BGP listen-range and RIP documentation fixes, and the
+  xcesp-swarm `scale` fixes below (XNMS-INTERFACE 4.4.1).
+- xcesp-activate (from 1.0.13): with SNMP disabled, snmpd is stopped (it
+  kept running); an enabled snmpd unit is restarted as before.
 - xcesp-swarm `scale -k` (XNMS-INTERFACE 4.4.1): a device counts as removed
   when its container is gone; an error podman reports after removing it
   (netavark `setns: IO error: Invalid argument` on XNMS1) is a warning.
