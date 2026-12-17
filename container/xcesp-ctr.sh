@@ -85,7 +85,8 @@ cmd_start() {
     mkdir -p "$state/cfg" "$state/lib" "$state/dsk" "$state/log"
     local netopt=(--network "$net")
     if [ "$net" != host ]; then
-        "$ENGINE" network exists "$net" 2>/dev/null || "$ENGINE" network create "$net" >/dev/null
+        # "network inspect" works with podman and docker ("network exists" is podman only)
+        "$ENGINE" network inspect "$net" >/dev/null 2>&1 || "$ENGINE" network create "$net" >/dev/null
         netopt+=(--mac-address "$(mac_for "$name")")
         [ -n "$ip" ] && netopt+=(--ip "$ip")
     fi
