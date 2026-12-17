@@ -2900,7 +2900,18 @@ SYSDDROPIN
                 systemctl daemon-reload 2>/dev/null || true
             fi
             if [ "$need_snmpd_reload" = "true" ]; then
-                systemctl restart snmpd 2>/dev/null || true
+                # 1.0.13 — an snmpd that is not enabled at boot runs only
+                # because SNMP was enabled here (Fedora/host installs, the
+                # container): stop it, so "SNMP disabled" leaves no agent
+                # answering.  An snmpd enabled at boot (the ISO's Debian
+                # default, or the host owner's own agent) keeps running on
+                # its stock config, as before.
+                if systemctl is-enabled snmpd >/dev/null 2>&1; then
+                    systemctl restart snmpd 2>/dev/null || true
+                else
+                    systemctl stop snmpd 2>/dev/null || true
+                    log "  stopped snmpd (not enabled at boot; SNMP is disabled)"
+                fi
             fi
         fi
 
