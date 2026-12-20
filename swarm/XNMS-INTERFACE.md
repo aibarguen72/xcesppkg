@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.4.1, 2026-12-16)
+# XCESP ↔ xNMS interface agreement (version 4.5.0, 2026-12-20)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -146,6 +146,17 @@ swarms that name the same file share the key. Precedence: device seed
 key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
+
+**Changes in version 4.5.0** (xNMS request W7 of 2026-12-20, owner-approved;
+ships in xcesppkg 1.1.1-dev25, new image needed): node-wide restart status
+`server/restart-needed` + `server/restart-needed-reasons` (§2.2); the
+one-key form also reads full `domain/...` keys, with stable pseudowire rate
+and clock keys (§2.4); a tdm-pw that receives nothing gives the XC services
+`rx-idle-data` (default `ff`, mu-law silence) instead of `00`, and CAS
+`rx-idle-cas` (default `0`) (§2.4); a domain clocked from a pseudowire whose
+far end runs the slow internal pseudoclock no longer flaps at `debugrate 1`
+(XNMS1 2026-12-19), so `debugrate 1` (the default) is valid on such links
+again (§2.4). xcespqa reports mark negative tests (§2.4).
 
 **Changes in version 4.4.1** (fix, xNMS report of 2026-12-16): `scale -k`
 stopped half-way when the container engine reported an error while
@@ -502,6 +513,8 @@ reads are stable:
 | `server/web/certificate` | the cert store name in use; empty = self-signed |
 | `server/web/certificate-expiry` | expiry date of that certificate, for people (`Mar 12 09:51:25 2029 GMT`); the format is not stable |
 | `server/web/session-timeout` | idle minutes before a web session ends; `0` = none |
+| `server/restart-needed` | `true` \| `false`: some committed change takes effect only after `save` and `reboot light` (any `server/<part>/restart-needed` is `true`) (*xcespserver 1.1.1-dev16*) |
+| `server/restart-needed-reasons` | comma list of those parts in a fixed order, today `processes`, `web`; empty when nothing waits. New parts may be added to the list: xNMS restarts on `server/restart-needed` and shows the reasons (*xcespserver 1.1.1-dev16*) |
 
 A key that does not exist on the node (an older release, or the
 `server/web/*` keys while the web interface does not run) exits with
@@ -556,6 +569,52 @@ change. The same holds after any restart with unsaved changes. Before
 1.1.1-dev3 (xcesppkg 1.1.1-dev4 and earlier), a rollback left sshd on the
 **unconfirmed** change: on those versions run `system activate` once the
 node is back.
+
+### 2.4 Pseudowire rate, clock state and conditioning (4.5.0, *xcesppkg 1.1.1-dev25*)
+
+The one-key form of §2.2 also reads a full key that starts with `domain/`
+(*xcespcli 1.1.1-dev15*; older releases prefix it with `server/` and answer
+`unknown status key`). Same output and exit rules as §2.2. Stable keys:
+
+| Key | Value |
+|---|---|
+| `domain/<d>/tdm-pw/<p>/oper-status` | `UP` \| `DOWN` (existing key) |
+| `domain/<d>/tdm-pw/<p>/los`, `.../rdi`, `.../lld` | `true` \| `false` (existing keys) |
+| `domain/<d>/tdm-pw/<p>/remote-los` | `true` \| `false`: the far end signals that it receives nothing from this pw |
+| `domain/<d>/tdm-pw/<p>/rx-expected-rate` | expected packets per second, rounded, at least 1 while a rate is known (existing key) |
+| `domain/<d>/tdm-pw/<p>/rx-expected-milli-rate` | expected packets per 1000 s (`672` = 0.672 pkt/s: payload 24 on a far end at the `debugrate 1` pseudoclock) |
+| `domain/<d>/tdm-pw/<p>/rx-los-window-sec` | the LOS measurement window, 1..10 s (time of 3 expected packets) |
+| `domain/<d>/tdm-pw/<p>/rx-last-second` | packets received in the last second (selected leg) |
+| `domain/<d>/tdm-pw/<p>/far-end-slow-clock` | `true` \| `false`: the far end runs its internal pseudoclock at the slow legacy tick (`debugrate 1`, 16 frames/s) |
+| `domain/<d>/clock/active-source` | `real-pw` \| `internal-pseudoclock` \| `none` |
+| `domain/<d>/clock/active-pacemaker` | the tdm-pw that drives the domain; empty unless `real-pw` |
+
+Values are refreshed by the status poll (3 s on xcesptest, 30 s on an
+installed node). A domain without a `clock` block has no `clock/*` keys.
+
+**Conditioning (config, not status).** While a tdm-pw delivers no frame
+(never connected, LOS, receive buffer empty) the XC services using its
+timeslots receive `rx-idle-data` (hex byte, default `ff` = mu-law silence;
+`d5` = A-law silence) and `rx-idle-cas` (hex nibble, default `0`), both
+attributes of `tdm-pw`. Before 1.1.1-dev25 they received `00` (mu-law full
+scale). On twins (pws never connected) voice detectors and recorders now
+see silence, as on a working network with idle lines.
+
+**Pseudoclock links.** From 1.1.1-dev25 a domain with `clock-source <pw>`
+follows the rate that pw carries; when its far end runs the internal
+pseudoclock at `debugrate 1` the domain ticks and transmits at that rate
+(16 frames/s), with no LOS / REMOTE-LOS / FIFO overflow (xcespqa ON-XC-BASIC
+ch10). The `debugrate 100` workaround is no longer needed on such links;
+`debugrate 1` (default) and `100` both work. Both ends of a pw must still
+use the same `debugrate`.
+
+**xcespqa negative tests.** From xcespqa on `next` after 1.1.1-dev25, a test
+that proves a limit or a refusal (not a configuration to copy) is printed
+as `[PASS] [negative] 13.1 ...` in `summary.txt` and with `[negative]` after
+the result in `report.md` (every test of the commit-gate chapters, ON-XC-
+SERVICES 13.1 / 13.3 / 14.4). An attachment that is an interactive CLI
+session is written as `cli_session.txt` ("CLI session"), not
+`merge_config.conf`.
 
 ## 3. Resetting a device (request 2)
 
@@ -1348,6 +1407,11 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
    (xcesp-swarm runs from the checkout; after the update, `xcesp-swarm
    install` installs the new delegate; the `SCALE_*` keys are added to an
    existing `delegate.conf` by hand).*
+
+10. **xNMS W7 (4.5.0)**: `server/restart-needed[-reasons]`, `domain/...`
+    keys in the one-key form, pw conditioning, pseudoclock clocking fix,
+    xcespqa negative marker. *Released in xcesppkg 1.1.1-dev25; needs the
+    image `xcesp:1.1.1-dev25`.*
 
 ## 9. Decisions
 

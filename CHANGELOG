@@ -1,5 +1,23 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev25
+
+- Bundles xcespserver 1.1.1-dev16, xcespcli 1.1.1-dev15, xcespproc
+  1.1.1-dev13, xcespwdog 1.0.2, xcesp-on-rtr 1.1.1-dev7, xcesp-on-pw
+  1.1.1-dev4, xcesp-on-xc 1.1.1-dev8, xcespconfig 1.1.1-dev3, xcespweb
+  1.1.1-dev2, with the dev25 list (XNMS1 testing 2026-12-19/20): a domain
+  clocked from a pw whose far end runs the slow pseudoclock no longer flaps
+  at debugrate 1, LOS for < 1 pkt/s, TDMTEST tx-cas-fixed (hook bit),
+  call recorder taps (listen-only, rx-gain-db, analog-call), tdm-pw
+  rx-idle-data / rx-idle-cas (default ff), status keys
+  server/restart-needed[-reasons] and domain/.../tdm-pw / clock keys.
+- swarm/XNMS-INTERFACE.md 4.5.0 (xNMS W7): §2.2 restart keys, new §2.4
+  (domain keys in the one-key form, conditioning, pseudoclock links,
+  xcespqa negative marker).
+- Docs: new TDM tester (TDMTEST) chapter, call recorder section in voice
+  multipoint services, pw conditioning / LOS window / status keys in
+  defect indications, restart keys in scripting, 1.1 release notes.
+
 ## 1.1.1-dev24
 
 - Bundles xcespserver 1.1.1-dev15, xcespcli 1.1.1-dev14, xcespproc
