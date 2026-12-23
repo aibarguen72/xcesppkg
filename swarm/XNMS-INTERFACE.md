@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.5.0, 2026-12-20)
+# XCESP ↔ xNMS interface agreement (version 4.6.0, 2026-12-23)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -146,6 +146,14 @@ swarms that name the same file share the key. Precedence: device seed
 key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
+
+**Changes in version 4.6.0** (xNMS request of 2026-12-23 for xNMS 1.3.0 onboarding of
+physical nodes, owner-approved; ships in xcesppkg 1.1.1-dev26): new show-mode command
+`system onboard` prints the fingerprints of the node's SSH host keys and whether user
+`xnms` has a public key, so the node-side onboarding steps are CLI only (§2.5). Fix:
+an interactive SSH login of a `management aaa` user with `sshd-integration true` closed
+at once in 1.1.1-dev2..dev25 (`'/usr/lib/xcesp/xcesp-login' is not a known node type`);
+`ssh user@node "<command>"` and `--merge-config -` were not affected (§2.5).
 
 **Changes in version 4.5.0** (xNMS request W7 of 2026-12-20, owner-approved;
 ships in xcesppkg 1.1.1-dev25, new image needed): node-wide restart status
@@ -615,6 +623,59 @@ the result in `report.md` (every test of the commit-gate chapters, ON-XC-
 SERVICES 13.1 / 13.3 / 14.4). An attachment that is an interactive CLI
 session is written as `cli_session.txt` ("CLI session"), not
 `merge_config.conf`.
+
+### 2.5 Onboarding a physical node: `system onboard` (4.6.0, *xcesppkg 1.1.1-dev26*)
+
+A node installed from the ISO (outside the swarms) is onboarded with XCESP CLI
+commands only, as a role 1 user (e.g. `admin`, created at `xcesp-setup`):
+
+```
+config
+<the management aaa block from xNMS: sshd-integration true, user xnms, role 1,
+ public-key xnms / key <tenant's OpenSSH public key>>
+commit
+save
+end
+system activate
+system onboard
+```
+
+`system onboard` (show mode, exactly these two words; bare `system` keeps
+navigating; roles 1 and 2, like `system activate`) reads the host keys the
+node's own sshd serves on `127.0.0.1:22` and prints their fingerprints in
+`ssh-keygen -lf` form without the host field, one per line, ED25519 first,
+then ECDSA, then RSA (a type the node does not serve is left out), then one
+line on user `xnms`:
+
+```
+256 SHA256:Qm9vZXhhbXBsZWtleWVkMjU1MTlmaW5nZXJwcmludA (ED25519)
+256 SHA256:RXhhbXBsZWVjZHNhbmlzdHAyNTZmaW5nZXJwcmludA0 (ECDSA)
+3072 SHA256:RXhhbXBsZXJzYTMwNzJiaXRrZXlmaW5nZXJwcmludA0 (RSA)
+user xnms: 1 public key installed
+```
+
+Stable format: fingerprint lines match `^[0-9]+ SHA256:[A-Za-z0-9+/]+ \((ED25519|ECDSA|RSA)\)$`.
+The last line is one of `user xnms: <n> public key(s) installed`, `user xnms: no
+public key installed`, `user xnms: not found (paste the management aaa block,
+commit, save, system activate)`. The admin pastes the `SHA256:...` text of any
+line (ED25519 preferred) into xNMS's Onboard field.
+
+Errors (one line on stderr, exit status 1 over `-c`):
+- `error: SSH is off: set management aaa sshd-integration true, commit, system activate`
+  — the AAA sshd configuration is not active (sshd-integration false, or
+  `system activate` not run after the commit);
+- the same line followed by ` (sshd does not answer on 127.0.0.1:22)` — sshd is
+  down or serves no key;
+- `error: command 'system onboard' not permitted (role <n>: configuration mode disabled)`
+  — roles 3 and 4.
+
+**Interactive SSH (fix in 1.1.1-dev26).** In 1.1.1-dev2..dev25 an interactive
+`ssh <user>@node` of a `management aaa` user with `sshd-integration true`
+closed at once (`invalid: '/usr/lib/xcesp/xcesp-login' is not a known node
+type`): sshd runs the ForceCommand through the login shell, and `xcesp-login`
+took that as a remote command. `ssh <user>@node "<command>"`, `--merge-config -`
+and `--replace-config -` were not affected. From dev26 the interactive login
+opens the CLI.
 
 ## 3. Resetting a device (request 2)
 
@@ -1412,6 +1473,10 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
     keys in the one-key form, pw conditioning, pseudoclock clocking fix,
     xcespqa negative marker. *Released in xcesppkg 1.1.1-dev25; needs the
     image `xcesp:1.1.1-dev25`.*
+
+11. **xNMS onboarding (4.6.0)**: `system onboard`, interactive SSH login fix.
+    *Ships in xcesppkg 1.1.1-dev26 (nodes installed from the ISO or a tarball;
+    swarm devices are onboarded from the inventory as before).*
 
 ## 9. Decisions
 

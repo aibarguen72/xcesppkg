@@ -88,8 +88,15 @@ audit_user="${XCESP_AUDIT_USER:-$(id -un)}"
 # stripped) or one of the fixed --merge-config / --replace-config forms below.  No other
 # xcespcli option can be passed from the remote side.
 remote_cmd="${SSH_ORIGINAL_COMMAND:-}"
+# With sshd-integration on, sshd runs the ForceCommand through the login
+# shell, which is this script: `xcesp-login -c /usr/lib/xcesp/xcesp-login`.
+# That `-c` text is our own path, not a remote command: an interactive login
+# (1.1.1-dev2..dev25 ran `xcespcli -c "/usr/lib/xcesp/xcesp-login"` and closed).
 if [ -z "$remote_cmd" ] && [ "${1:-}" = "-c" ] && [ -n "${2:-}" ]; then
-    remote_cmd="$2"
+    case "$2" in
+        /usr/lib/xcesp/xcesp-login|"$0") ;;
+        *) remote_cmd="$2" ;;
+    esac
 fi
 
 if [ -z "$remote_cmd" ]; then

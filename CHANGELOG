@@ -1,5 +1,19 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev26
+
+- Bundles xcespserver 1.1.1-dev17, xcespcli 1.1.1-dev16 (new `system onboard`,
+  xNMS 1.3.0 onboarding of ISO-installed nodes), xcespproc 1.1.1-dev13,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev2 (unchanged).
+- xcesp-login: an interactive SSH login of a `management aaa` user with
+  `aaa sshd-integration true` opens xcespcli again.  sshd runs the
+  ForceCommand through the login shell (`xcesp-login -c
+  /usr/lib/xcesp/xcesp-login`); since 1.1.1-dev2 that `-c` text was taken as
+  a remote command (`'/usr/lib/xcesp/xcesp-login' is not a known node type`,
+  session closed).  Remote commands (`ssh user@node "<command>"`) unchanged.
+- swarm/XNMS-INTERFACE.md 4.6.0: new §2.5 (`system onboard`, onboarding steps,
+  output format, errors; interactive SSH fix), §8 item 11.
+
 ## 1.1.1-dev25
 
 - Bundles xcespserver 1.1.1-dev16, xcespcli 1.1.1-dev15, xcespproc
