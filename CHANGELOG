@@ -1,5 +1,27 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev27
+
+- Bundles xcespserver 1.1.1-dev18, xcespcli 1.1.1-dev17, xcespproc 1.1.1-dev13,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev3.
+- Debian OS security-patch levels for ISO hosts (ikata-agents#119):
+  - new root helper `scripts/xcesp-ospatch` (`/usr/lib/xcesp/xcesp-ospatch
+    --install | --status`): repeats every check as root (release-key
+    signature with /usr/lib/xcesp/keys, Debian release, no downgrade,
+    sha256), upgrades the installed packages older than the bundle from a
+    private local apt source (no network, host sources untouched), records
+    /var/lib/xcesp/os-patch/{level,state,history.jsonl,reboot-required};
+  - installed by install.sh and refreshed by xcesp-activate from mainsw (CLI
+    upgrade path), together with the release public keys; sudoers rule
+    `xcesp-reboot` allows it;
+  - `secpatch/build-secpatch.sh <N>`: builds level SEC-DEB13-NN in a
+    debian:trixie container (ISO package set `iso-packages-deb13.txt`
+    against the Debian 13.8 snapshot, CVEs from the Debian changelogs);
+    `make sign-secpatch LEVEL=NN`; process in `secpatch/README.md`;
+  - xcespserver.ini documents OS_PATCH_RELEASES_URL / OS_PATCH_DOWNLOAD_URL.
+- XNMS-INTERFACE 4.7.0: `server/os-patch/*`, `server/sw/main/release-full`;
+  detail `show` of an unknown object exits 1.
+- Docs: new page "Operating-system security patches".
 ## 1.1.1-dev26
 
 - Bundles xcespserver 1.1.1-dev17, xcespcli 1.1.1-dev16 (new `system onboard`,

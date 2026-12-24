@@ -8,3 +8,6 @@ docker/*.tar
 
 # wheel-build venv + cached third-party wheel bundles (makefile)
 /build/
+
+# OS patch level builds (secpatch/build-secpatch.sh), published as releases
+/secpatch/out/

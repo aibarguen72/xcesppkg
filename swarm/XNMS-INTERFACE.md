@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.6.0, 2026-12-23)
+# XCESP ↔ xNMS interface agreement (version 4.7.0, 2026-12-24)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -146,6 +146,18 @@ swarms that name the same file share the key. Precedence: device seed
 key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
+
+**Changes in version 4.7.0** (owner decision on ikata-agents#119, 2026-12-24; ships
+in xcesppkg 1.1.1-dev27): Debian OS security-patch levels on nodes installed from the
+ISO. New status keys `server/os-patch/level`, `-state`, `-staged`, `-reboot-required`
+and `server/sw/main/release-full` (§2.2): the owner asks xNMS to show the level after
+the XCESP version (`1.1.1 SEC-DEB13-02`). The keys exist on every node (empty when no
+level is installed, and always on swarm/container nodes). Additive only: no key or
+command changes. Also from 1.1.1-dev27: a detail `show` of an object that does not
+exist (`show tdm-pw <name> domain <d>`, `show pstn-rvp`, `show modem`,
+`show conditions name`, `show xc-service name`) prints
+`error: <type> '<name>' not found in domain '<d>'` and exits 1 with `-c`;
+before, it printed an empty record and exited 0 (xNMS finding 2026-12-23).
 
 **Changes in version 4.6.0** (xNMS request of 2026-12-23 for xNMS 1.3.0 onboarding of
 physical nodes, owner-approved; ships in xcesppkg 1.1.1-dev26): new show-mode command
@@ -536,6 +548,11 @@ without a running web interface, read `server/sw/main/release` and
 | `server/commit-timer/remaining-s` | seconds left, empty when no timer is pending (*exists*) |
 | `server/detected/arch` | `x86_64` \| `arm64` |
 | `server/sw/main/release` | the running platform version, bare: `1.1.1-dev1`, `1.1.1` (the version token of `/var/xcesp/mainsw/VERSION`). Empty when XCESP does not run from an installed package (development tree). *Key exists from xcespserver 1.1.1-dev2*; read it with the one-key form once step 5 ships. |
+| `server/sw/main/release-full` | the release, then the Debian OS patch level when one is installed, one space apart: `1.1.1 SEC-DEB13-02`; equal to `server/sw/main/release` when no level is installed. The owner's form for fields that carry one string (*xcespserver 1.1.1-dev18*) |
+| `server/os-patch/level` | installed Debian OS patch level, `SEC-DEB<major>-<NN>` (levels are cumulative: a higher NN contains every lower one); empty when none is installed, and always empty on containers and non-Debian hosts (*xcespserver 1.1.1-dev18*) |
+| `server/os-patch/state` | result of the last `os-patch-install`: `running` \| `ok` \| `failed`; empty when none ran |
+| `server/os-patch/staged` | level staged by `copy os-patch ... staged` and not installed yet; empty when none |
+| `server/os-patch/reboot-required` | `true` after an installed level changed the kernel, libc, systemd, D-Bus or OpenSSL and the host has not rebooted since; else `false` |
 
 `server/sw/main/version` (the full line, e.g. `XCESPKG 1.1.1-dev1
 (debian 13 x86_64)`) is not stable: use `server/sw/main/release`. The
@@ -1477,6 +1494,11 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
 11. **xNMS onboarding (4.6.0)**: `system onboard`, interactive SSH login fix.
     *Ships in xcesppkg 1.1.1-dev26 (nodes installed from the ISO or a tarball;
     swarm devices are onboarded from the inventory as before).*
+
+12. **OS patch levels (4.7.0)**: `server/os-patch/*` and
+    `server/sw/main/release-full` status keys; detail `show` of an unknown
+    object exits 1. *Ships in xcesppkg 1.1.1-dev27 (the keys matter on ISO
+    nodes; swarm nodes report them empty).*
 
 ## 9. Decisions
 

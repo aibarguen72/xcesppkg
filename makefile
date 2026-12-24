@@ -93,7 +93,7 @@ XCESPL2TP_LAUNCH := ../xcesp-l2tpv3d/contrib/scripts/xcesp-l2tpv3d-launch
 
 # ---------------------------------------------------------------------------
 
-.PHONY: all clean check-bins check-mgmt-impact manifest sign test-radius
+.PHONY: sign-secpatch all clean check-bins check-mgmt-impact manifest sign test-radius
 
 all: $(TARBALL)
 
@@ -113,6 +113,7 @@ $(TARBALL): check-bins check-mgmt-impact install.sh services/xcesp.service \
             scripts/xcesp-dhclient-script scripts/chrony-install.sh \
             scripts/xcesp-login scripts/xcesp-ipsec-vip-installer \
             scripts/xcesp-cpu-layout scripts/xcesp-fw-zone scripts/xcesp-hostperms \
+            scripts/xcesp-ospatch \
             scripts/xcesp-buildinfo scripts/xcesp-buildinfo-fmt \
             scripts/xcesp-ip.c scripts/xcesp-tacacs-auth.cpp \
             scripts/xcesp-radius-auth.cpp \
@@ -291,6 +292,7 @@ $(TARBALL): check-bins check-mgmt-impact install.sh services/xcesp.service \
 	cp scripts/xcesp-cpu-layout         $(PKG_NAME)/scripts/
 	cp scripts/xcesp-fw-zone            $(PKG_NAME)/scripts/
 	cp scripts/xcesp-hostperms         $(PKG_NAME)/scripts/
+	cp scripts/xcesp-ospatch            $(PKG_NAME)/scripts/   # #119 OS patch levels
 	mkdir -p $(PKG_NAME)/keys && cp keys/README.md $(PKG_NAME)/keys/ && \
 	    { cp keys/*.pub $(PKG_NAME)/keys/ 2>/dev/null || true; }   # #105 release keys
 	cp scripts/xcesp-pyinstall          $(PKG_NAME)/scripts/
@@ -303,7 +305,8 @@ $(TARBALL): check-bins check-mgmt-impact install.sh services/xcesp.service \
 	         $(PKG_NAME)/scripts/xcesp-ipsec-vip-installer \
 	         $(PKG_NAME)/scripts/xcesp-cpu-layout \
 	         $(PKG_NAME)/scripts/xcesp-fw-zone \
-	         $(PKG_NAME)/scripts/xcesp-hostperms
+	         $(PKG_NAME)/scripts/xcesp-hostperms \
+	         $(PKG_NAME)/scripts/xcesp-ospatch
 
 	# --- Systemd service ---
 	mkdir -p $(PKG_NAME)/services
@@ -384,6 +387,21 @@ sign:
 	        echo "MANIFEST.json.sig verifies with $$k"; exit 0; fi; \
 	done; rm -f MANIFEST.json.sig; \
 	echo "sign: the signature does not verify with any keys/*.pub (wrong key?)"; exit 1
+
+# ikata-agents#119: sign an OS patch level's MANIFEST.json (same offline key):
+#   make sign-secpatch LEVEL=01 XCESP_SIGNING_KEY=/path/to/key
+SECPATCH_DIR = secpatch/out/sec-deb13-$(LEVEL)
+sign-secpatch:
+	@test -n "$(LEVEL)" || { echo "sign-secpatch: set LEVEL=<NN>"; exit 1; }
+	@test -n "$(XCESP_SIGNING_KEY)" || { echo "sign-secpatch: set XCESP_SIGNING_KEY=<private key file>"; exit 1; }
+	@test -f $(SECPATCH_DIR)/MANIFEST.json || { echo "sign-secpatch: build it first: secpatch/build-secpatch.sh $(LEVEL)"; exit 1; }
+	openssl dgst -sha256 -sign "$(XCESP_SIGNING_KEY)" -out $(SECPATCH_DIR)/MANIFEST.json.sig $(SECPATCH_DIR)/MANIFEST.json
+	@for k in keys/*.pub; do \
+	    [ -f "$$k" ] || continue; \
+	    if openssl dgst -sha256 -verify "$$k" -signature $(SECPATCH_DIR)/MANIFEST.json.sig $(SECPATCH_DIR)/MANIFEST.json >/dev/null 2>&1; then \
+	        echo "$(SECPATCH_DIR)/MANIFEST.json.sig verifies with $$k"; exit 0; fi; \
+	done; rm -f $(SECPATCH_DIR)/MANIFEST.json.sig; \
+	echo "sign-secpatch: the signature does not verify with any keys/*.pub (wrong key?)"; exit 1
 
 # xcesp-radius-auth against a local test RADIUS responder (ikata-agents#104).
 test-radius:

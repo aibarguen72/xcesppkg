@@ -226,6 +226,28 @@ else
     warn "xcesp-hostperms not in package — package updates may break IPsec until XCESP restarts"
 fi
 
+# xcesp-ospatch → /usr/lib/xcesp/ and mainsw/scripts/, release public keys →
+# /usr/lib/xcesp/keys/ and mainsw/keys/ (ikata-agents#119).  The root helper of
+# `os-patch-install` (Debian OS security-patch levels, ISO hosts) checks a
+# level's MANIFEST.json.sig with these keys; its sudoers rule is written by
+# xcesp-activate (sudoers.d/xcesp-reboot), which also refreshes both after a
+# CLI software swap.
+info "Installing xcesp-ospatch..."
+if [ -f "$INSTALL_DIR/scripts/xcesp-ospatch" ]; then
+    install -d -o root -g root -m 0755 /usr/lib/xcesp /usr/lib/xcesp/keys \
+        "$MAINSW_DIR/scripts" "$MAINSW_DIR/keys"
+    install -o root -g root -m 0755 "$INSTALL_DIR/scripts/xcesp-ospatch" /usr/lib/xcesp/xcesp-ospatch
+    install -o root -g root -m 0755 "$INSTALL_DIR/scripts/xcesp-ospatch" "$MAINSW_DIR/scripts/xcesp-ospatch"
+    for k in "$INSTALL_DIR"/keys/*.pub; do
+        [ -f "$k" ] || continue
+        install -o root -g root -m 0644 "$k" /usr/lib/xcesp/keys/
+        install -o root -g root -m 0644 "$k" "$MAINSW_DIR/keys/"
+    done
+    info "  /usr/lib/xcesp/xcesp-ospatch, /usr/lib/xcesp/keys (and $MAINSW_DIR/)"
+else
+    warn "xcesp-ospatch not in package — os-patch-install unavailable"
+fi
+
 # xcesp-fw-zone → /usr/lib/xcesp/ (NOT on PATH) and mainsw/scripts/, plus its
 # sudoers rule (ikata-agents#44).  xcesp-activate creates the firewalld zone
 # `xcesp` on every start; xcespproc binds the router default links it
