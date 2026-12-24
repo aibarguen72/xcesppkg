@@ -1,0 +1,262 @@
+#!/bin/bash
+# xcesp-ospatch — install a Debian security-patch level (ikata-agents#119)
+#
+# An OS patch level (SEC-DEB13-NN) is a signed bundle of the newest fixed
+# Debian packages for the Debian release of the XCESP installer ISO.  Levels
+# are cumulative: the newest one replaces every older one.  The bundle is a
+# flat apt repository, so it installs with no network.
+#
+#   xcesp-ospatch --install   apply the level staged in DSK_DIR/img/os-patch/
+#                             (`copy os-patch ... staged` from xcespcli), then
+#                             record it.  Run as root: xcespserver starts it
+#                             through sudo (sudoers.d/xcesp-reboot), detached,
+#                             for `os-patch-install`; output = the install log.
+#   xcesp-ospatch --status    print the installed level and the last result.
+#
+# Checks before anything changes (the same as xcespserver's, repeated here as
+# root): MANIFEST.json signed by a release key (keys in /usr/lib/xcesp/keys;
+# unsigned only with [SOFTWARE] ALLOW_UNSIGNED_SOFTWARE = yes, lab only),
+# kind "os-patch", same Debian release as the host, a level higher than the
+# installed one (no downgrade), and the bundle's sha256 as in the manifest.
+#
+# Only packages that are installed and older than the bundle's version are
+# upgraded (apt-get install --only-upgrade); apt resolves the dependencies
+# from the bundle.  XCESP's own changes to package files are re-applied by
+# the dpkg hook 80xcesp-hostperms (#101).  There is no rollback of OS
+# packages: the level is recorded only when apt succeeds.
+#
+# Records (survive XCESP software swaps), /var/lib/xcesp/os-patch/:
+#   level          installed level, e.g. SEC-DEB13-01 (absent: none)
+#   state          KEY=VALUE: STATE (running|ok|failed) LEVEL DATE REBOOT MESSAGE
+#                  of the last attempt
+#   reboot-required  touched when an install asks for a reboot: due while its
+#                  mtime is after the last boot
+#   history.jsonl  one JSON line per successful install
+
+set -uo pipefail
+
+XCESP_BASE=/var/xcesp
+CFG_INI=$XCESP_BASE/cfg/xcespserver.ini
+STATE_DIR=/var/lib/xcesp/os-patch
+KEYS_DIR=/usr/lib/xcesp/keys
+LOCK=/run/lock/xcesp-ospatch.lock
+
+ts()  { date -u +%Y-%m-%dT%H:%M:%SZ; }
+log() { echo "$(ts) xcesp-ospatch: $*"; }
+
+ini_get() {   # <section> <key> -> value (empty when missing)
+    [ -r "$CFG_INI" ] || return 0
+    awk -v s="[$1]" -v k="$2" '
+        /^[ \t]*\[/ { sec = $0; gsub(/[ \t]/, "", sec); next }
+        sec == s && $0 !~ /^[ \t]*[;#]/ {
+            n = index($0, "="); if (n == 0) next
+            key = substr($0, 1, n - 1); gsub(/[ \t]/, "", key)
+            if (key == k) { v = substr($0, n + 1); gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit }
+        }' "$CFG_INI"
+}
+
+level_num() {   # SEC-DEB13-07 -> 7 ; anything else -> 0
+    case "$1" in
+        SEC-DEB[0-9]*-[0-9]*) local n=${1##*-}; echo $((10#$n)) ;;
+        *) echo 0 ;;
+    esac
+}
+
+write_state() {   # <STATE> <LEVEL> <REBOOT> <MESSAGE>
+    mkdir -p "$STATE_DIR"
+    local tmp="$STATE_DIR/.state.$$"
+    printf 'STATE=%s\nLEVEL=%s\nDATE=%s\nREBOOT=%s\nMESSAGE=%s\n' \
+        "$1" "$2" "$(ts)" "$3" "$4" > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$STATE_DIR/state"
+}
+
+current_level() { [ -f "$STATE_DIR/level" ] && head -1 "$STATE_DIR/level" || true; }
+
+if [ "${1:-}" = "--status" ]; then
+    lv=$(current_level)
+    echo "OS patch level: ${lv:-none}"
+    [ -f "$STATE_DIR/state" ] && sed 's/^/  /' "$STATE_DIR/state"
+    exit 0
+fi
+if [ "${1:-}" != "--install" ]; then
+    echo "usage: xcesp-ospatch --install | --status" >&2
+    exit 2
+fi
+[ "$(id -u)" = 0 ] || { echo "xcesp-ospatch: must run as root" >&2; exit 1; }
+
+exec 9>"$LOCK"
+flock -n 9 || { log "another OS patch install is running"; exit 1; }
+
+STAGED_LEVEL="?"
+fail() {
+    log "FAILED: $*"
+    write_state failed "$STAGED_LEVEL" no "$*"
+    exit 1
+}
+
+DSK_DIR=$(ini_get SERVER DSK_DIR); DSK_DIR=${DSK_DIR:-$XCESP_BASE/dsk}
+STAGE=$DSK_DIR/img/os-patch
+MANIFEST=$STAGE/MANIFEST.json
+SIG=$STAGE/MANIFEST.json.sig
+
+# Nothing staged: no attempt, the last result stays as it is.
+[ -f "$MANIFEST" ] || { log "nothing staged: run copy os-patch <url|latest|file> staged"; exit 1; }
+
+write_state running "?" no "checking the staged bundle"
+log "OS patch install started (staged in $STAGE)"
+
+# --- host: Debian (the ISO and the Debian hosts we build), not a container --
+if [ -f /run/.containerenv ] || [ -f /.dockerenv ]; then
+    fail "this is a container: OS patches come with a rebuilt image, not with os-patch-install"
+fi
+. /etc/os-release 2>/dev/null || true
+[ "${ID:-}" = debian ] || fail "OS patch levels are for Debian hosts (this host: ${ID:-unknown})"
+DEB_MAJOR=$(cut -d. -f1 /etc/debian_version 2>/dev/null)
+case "$DEB_MAJOR" in ''|*[!0-9]*) fail "cannot read the Debian release (/etc/debian_version)";; esac
+ARCH=$(dpkg --print-architecture)
+KEY="debian${DEB_MAJOR}-${ARCH}"
+command -v python3 >/dev/null || fail "python3 missing"
+
+
+# --- signature (release key), or ALLOW_UNSIGNED_SOFTWARE (lab only) ---------
+SIGNED=no
+if [ -f "$SIG" ]; then
+    for k in "$KEYS_DIR"/*.pub; do
+        [ -f "$k" ] || continue
+        if openssl dgst -sha256 -verify "$k" -signature "$SIG" "$MANIFEST" >/dev/null 2>&1; then
+            SIGNED="yes ($(basename "$k" .pub))"; break
+        fi
+    done
+fi
+if [ "$SIGNED" = no ]; then
+    case "$(ini_get SOFTWARE ALLOW_UNSIGNED_SOFTWARE | tr 'A-Z' 'a-z')" in
+        yes|true|1) log "WARNING: MANIFEST.json not signed by a release key: installing anyway (ALLOW_UNSIGNED_SOFTWARE, lab only)" ;;
+        *) fail "MANIFEST.json is not signed by a release key: not installed" ;;
+    esac
+fi
+
+# --- manifest fields ----------------------------------------------------------
+read -r M_KIND M_LEVEL M_DEB M_FILE M_SHA < <(python3 -I - "$MANIFEST" "$KEY" <<'PY'
+import json, sys
+try:
+    m = json.load(open(sys.argv[1]))
+    k = sys.argv[2]
+    vals = [m.get("kind", ""), m.get("version", ""), str(m.get("debian", "")),
+            m.get(k, ""), (m.get("sha256") or {}).get(k, "")]
+except Exception:
+    vals = ["", "", "", "", ""]
+print(" ".join(v if v else "-" for v in vals))
+PY
+)
+[ "$M_KIND" = os-patch ] || fail "MANIFEST.json is not an OS patch level (kind '$M_KIND')"
+STAGED_LEVEL=$M_LEVEL
+[ "$(level_num "$M_LEVEL")" -gt 0 ] || fail "MANIFEST.json: bad level name '$M_LEVEL'"
+[ "$M_DEB" = "$DEB_MAJOR" ] || fail "$M_LEVEL is for Debian $M_DEB, this host runs Debian $DEB_MAJOR"
+[ "$M_FILE" != - ] && [ "$M_SHA" != - ] || fail "$M_LEVEL has no bundle for $KEY"
+case "$M_FILE" in */*|.*) fail "MANIFEST.json: invalid bundle name '$M_FILE'";; esac
+
+CUR=$(current_level)
+if [ -n "$CUR" ] && [ "$(level_num "$M_LEVEL")" -le "$(level_num "$CUR")" ]; then
+    fail "$M_LEVEL not installed: $CUR is installed (levels are cumulative, no downgrade)"
+fi
+
+BUNDLE=$STAGE/$M_FILE
+[ -f "$BUNDLE" ] || fail "bundle $M_FILE missing in $STAGE"
+ACT_SHA=$(sha256sum "$BUNDLE" | cut -d' ' -f1)
+[ "$ACT_SHA" = "$M_SHA" ] || fail "sha256 of $M_FILE does not match MANIFEST.json"
+log "$M_LEVEL: signed=$SIGNED, Debian $DEB_MAJOR $ARCH, bundle sha256 ok (installed: ${CUR:-none})"
+write_state running "$M_LEVEL" no "installing packages"
+
+# --- unpack into a root-owned work directory ----------------------------------
+WORK=$STATE_DIR/work
+rm -rf "$WORK"
+mkdir -p "$WORK/lists/partial" "$WORK/archives/partial"
+chmod 0755 "$WORK"
+tar xzf "$BUNDLE" -C "$WORK" --no-same-owner 2>&1 || fail "cannot unpack $M_FILE"
+REPO=$(dirname "$(find "$WORK" -maxdepth 3 -name Packages -path '*/repo/*' | head -1)")
+[ -n "$REPO" ] && [ -f "$REPO/Packages" ] || fail "$M_FILE holds no apt repository (repo/Packages)"
+PATCHES=$(dirname "$REPO")/PATCHES.json
+[ -f "$PATCHES" ] || fail "$M_FILE holds no PATCHES.json"
+
+# A private apt configuration: only the bundle as source, own lists and caches,
+# so the host's sources and indexes are not touched and no network is used.
+echo "deb [trusted=yes] file:$REPO ./" > "$WORK/sources.list"
+APT=(apt-get -q
+     -o "Dir::Etc::sourcelist=$WORK/sources.list" -o "Dir::Etc::sourceparts=-"
+     -o "Dir::State::Lists=$WORK/lists" -o "Dir::Cache::archives=$WORK/archives"
+     -o "Dir::Cache::pkgcache=" -o "Dir::Cache::srcpkgcache="
+     -o "APT::Get::List-Cleanup=0" -o "Acquire::Languages=none")
+"${APT[@]}" update 2>&1 || fail "apt-get update on the bundle failed"
+
+# Installed packages older than the bundle's version.
+mapfile -t UPG < <(python3 -I - "$PATCHES" <<'PY'
+import json, subprocess, sys
+p = json.load(open(sys.argv[1]))
+for e in p.get("packages", []):
+    name, ver = e["package"], e["version"]
+    r = subprocess.run(["dpkg-query", "-W", "-f=${Status}\t${Version}", name],
+                       capture_output=True, text=True)
+    if r.returncode != 0 or "\t" not in r.stdout:
+        continue
+    status, inst = r.stdout.split("\t", 1)
+    if not status.endswith(" installed"):
+        continue
+    if subprocess.run(["dpkg", "--compare-versions", inst, "lt", ver]).returncode == 0:
+        print(f"{name}\t{inst}\t{ver}")
+PY
+)
+log "$M_LEVEL: ${#UPG[@]} installed package(s) older than the bundle"
+
+dpkg_versions() { dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Version}\n' 2>/dev/null |
+                  awk -F'\t' '$1 ~ /^.i/ {print $2 "\t" $3}'; }
+dpkg_versions > "$WORK/before.tsv"
+if [ "${#UPG[@]}" -gt 0 ]; then
+    NAMES=()
+    for l in "${UPG[@]}"; do NAMES+=("${l%%$'\t'*}"); done
+    log "upgrading: ${NAMES[*]}"
+    DEBIAN_FRONTEND=noninteractive "${APT[@]}" -y --no-install-recommends \
+        -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+        install --only-upgrade "${NAMES[@]}" 2>&1 \
+        || fail "apt-get could not install $M_LEVEL (see this log; then: sudo dpkg --configure -a)"
+fi
+dpkg_versions > "$WORK/after.tsv"
+
+# --- record -------------------------------------------------------------------
+# What changed = before/after dpkg diff (also new dependencies such as a new
+# kernel ABI package).  Reboot when the kernel, libc, systemd, D-Bus or
+# OpenSSL changed: running processes keep the old code until then.
+REC=$(python3 -I - "$PATCHES" "$M_LEVEL" "$(ts)" "${CUR:-}" "$SIGNED" \
+      "$WORK/before.tsv" "$WORK/after.tsv" <<'PY'
+import json, re, sys
+patches, level, date, prev, signed, bf, af = sys.argv[1:8]
+cves = {e["package"]: e.get("cves", []) for e in json.load(open(patches)).get("packages", [])}
+def load(f):
+    return dict(l.rstrip("\n").split("\t", 1) for l in open(f) if "\t" in l)
+before, after = load(bf), load(af)
+up = [{"package": n, "from": before.get(n), "to": v, "cves": cves.get(n.split(":")[0], [])}
+      for n, v in sorted(after.items()) if before.get(n) != v]
+rb = re.compile(r"^(linux-image-.*|libc6|systemd|libsystemd0|dbus|dbus-daemon|libssl3.*|openssl)(:.*)?$")
+reboot = any(rb.match(u["package"]) for u in up)
+print(json.dumps({"date": date, "level": level, "previous": prev or None,
+                  "signed": signed != "no", "reboot": reboot,
+                  "upgraded": up}, separators=(",", ":")))
+PY
+) || fail "cannot write the install record"
+echo "$REC" >> "$STATE_DIR/history.jsonl"
+NUP=$(python3 -I -c 'import json,sys; print(len(json.loads(sys.argv[1])["upgraded"]))' "$REC")
+REBOOT=$(python3 -I -c 'import json,sys; print("yes" if json.loads(sys.argv[1])["reboot"] else "no")' "$REC")
+chmod 0644 "$STATE_DIR/history.jsonl"
+echo "$M_LEVEL" > "$STATE_DIR/level.tmp" && chmod 0644 "$STATE_DIR/level.tmp" \
+    && mv -f "$STATE_DIR/level.tmp" "$STATE_DIR/level"
+MSG="$NUP package(s) changed"
+[ "$REBOOT" = yes ] && MSG="$MSG, reboot required (kernel / libc / systemd / OpenSSL)"
+write_state ok "$M_LEVEL" "$REBOOT" "$MSG"
+# Reboot due until the next boot (xcespserver compares this file's mtime with
+# the boot time), whatever later attempts write in `state`.
+[ "$REBOOT" = yes ] && { touch "$STATE_DIR/reboot-required"; chmod 0644 "$STATE_DIR/reboot-required"; }
+rm -rf "$WORK"
+# The bundle can be hundreds of MB; the record stays.  Nothing is staged now.
+rm -f "$BUNDLE" "$MANIFEST" "$SIG"
+log "$M_LEVEL installed: $MSG"
+exit 0

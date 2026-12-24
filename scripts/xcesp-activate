@@ -169,6 +169,25 @@ if [ -d "$MAINSW/scripts" ]; then
             log "  refreshed $dst"
         fi
     fi
+    # ikata-agents#119: OS patch level helper + the release public keys it
+    # checks a level's MANIFEST.json.sig with (same content-compare pattern).
+    if [ -f "$MAINSW/scripts/xcesp-ospatch" ]; then
+        mkdir -p /usr/lib/xcesp/keys
+        src="$MAINSW/scripts/xcesp-ospatch"
+        dst="/usr/lib/xcesp/xcesp-ospatch"
+        if [ ! -f "$dst" ] || ! cmp -s "$src" "$dst"; then
+            install -o root -g root -m 0755 "$src" "$dst"
+            log "  refreshed $dst"
+        fi
+        for src in "$MAINSW"/keys/*.pub; do
+            [ -f "$src" ] || continue
+            dst="/usr/lib/xcesp/keys/$(basename "$src")"
+            if [ ! -f "$dst" ] || ! cmp -s "$src" "$dst"; then
+                install -o root -g root -m 0644 "$src" "$dst"
+                log "  refreshed $dst"
+            fi
+        done
+    fi
     # 0.2.11: xcesp-tacacs-auth is built into the package at build time
     # and dropped into /usr/lib/xcesp/.  Self-refresh from mainsw/lib/xcesp/
     # so a CLI `software-install` (which only swaps mainsw/backupsw, never
@@ -684,14 +703,16 @@ if [ -x "$SYSTEMCTL_BIN" ]; then
 # Allow xcespserver to restart the xcesp stack, to reboot the host
 # (FileActionHandler::doReboot) and to apply configuration-derived host
 # settings (system activate -> xcesp-activate --config) and to install the
-# VTRUNK DSP libraries (software-install -> xcesp-activate --dsp-libs).
+# VTRUNK DSP libraries (software-install -> xcesp-activate --dsp-libs) and
+# to install a staged Debian OS patch level (os-patch-install, #119).
 $XCESP_USER ALL=(root) NOPASSWD: $SYSTEMCTL_BIN restart xcesp, \\
                                   $SYSTEMCTL_BIN restart xcesp.service, \\
                                   $SYSTEMCTL_BIN restart xcespwdog, \\
                                   $SYSTEMCTL_BIN restart xcespwdog.service, \\
                                   $SYSTEMCTL_BIN reboot, \\
                                   $BINDIR/xcesp-activate --config, \\
-                                  $BINDIR/xcesp-activate --dsp-libs
+                                  $BINDIR/xcesp-activate --dsp-libs, \\
+                                  /usr/lib/xcesp/xcesp-ospatch --install
 SUDOERS
     chmod 0440 "$REBOOT_SUDOERS"
     log "  $REBOOT_SUDOERS refreshed"
