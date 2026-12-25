@@ -1,5 +1,20 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev28
+
+- Bundles xcespserver 1.1.1-dev18, xcespcli 1.1.1-dev17, xcespproc 1.1.1-dev13,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev3 (unchanged from dev27).
+- OS patch levels (#119/#106): a level that installs a new kernel leaves the
+  running one installed (its modules stay loadable) and writes the marker
+  /var/lib/xcesp/os-patch/kernel-cleanup; at the first XCESP start on the new
+  kernel, xcesp-activate starts `xcesp-ospatch --boot-cleanup` as a transient
+  unit (xcesp-ospatch-cleanup), which purges the old kernels: one kernel
+  installed, as after an ISO install.  Found by the oldest-install test of
+  SEC-DEB13-01 (1.0.12 install of 2026-12-15, kernel 6.12.121 -> 6.12.122); verified
+  also on a fresh 1.0.1 ISO install upgraded to dev28.
+- iso/test-firstboot.py: the "XCESP runs" check asks `show server` again for
+  up to 2 minutes (xcesp is active before xcespserver listens).
+
 ## 1.1.1-dev27
 
 - Bundles xcespserver 1.1.1-dev18, xcespcli 1.1.1-dev17, xcespproc 1.1.1-dev13,

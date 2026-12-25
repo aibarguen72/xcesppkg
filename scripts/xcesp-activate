@@ -188,6 +188,15 @@ if [ -d "$MAINSW/scripts" ]; then
             fi
         done
     fi
+    # #119/#106: an OS patch level installed a new kernel next to the running
+    # one: purge the old kernel once the new one runs.  Its own transient
+    # unit, so an XCESP restart never kills apt in the middle of a purge.
+    if [ -f /var/lib/xcesp/os-patch/kernel-cleanup ] && [ -x /usr/lib/xcesp/xcesp-ospatch ] \
+       && command -v systemd-run >/dev/null 2>&1; then
+        systemd-run --no-block --quiet --collect --unit=xcesp-ospatch-cleanup \
+            /usr/lib/xcesp/xcesp-ospatch --boot-cleanup 2>/dev/null \
+            && log "  OS patch: old kernel cleanup started (log dsk/log/os-patch.log)"
+    fi
     # 0.2.11: xcesp-tacacs-auth is built into the package at build time
     # and dropped into /usr/lib/xcesp/.  Self-refresh from mainsw/lib/xcesp/
     # so a CLI `software-install` (which only swaps mainsw/backupsw, never

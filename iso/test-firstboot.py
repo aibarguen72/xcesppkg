@@ -133,8 +133,14 @@ def main():
         if 'active' == run('systemctl is-active xcesp').strip():
             break
         time.sleep(5)
-    out = run("printf 'show server\\n' | timeout 60 xcespcli 2>&1 | grep -aE 'MainSW|XCESP Platform'",
-              t=tmo)
+    # systemd reports xcesp active before xcespserver listens: the CLI then
+    # exits at once ("Connection failed"), so ask again for up to 2 minutes.
+    for _ in range(24):
+        out = run("printf 'show server\\n' | timeout 60 xcespcli 2>&1 | grep -aE 'MainSW|XCESP Platform'",
+                  t=tmo)
+        if 'MainSW' in out:
+            break
+        time.sleep(5)
     check('XCESP runs, MainSW = ' + a.version, f'XCESPKG {a.version}' in out,
           out.strip().replace('\n', ' | '))
 
