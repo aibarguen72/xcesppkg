@@ -12,6 +12,14 @@
 #                             through sudo (sudoers.d/xcesp-reboot), detached,
 #                             for `os-patch-install`; output = the install log.
 #   xcesp-ospatch --status    print the installed level and the last result.
+#   xcesp-ospatch --boot-cleanup
+#                             run by xcesp-activate at XCESP start (detached):
+#                             when an install left a new kernel next to the old
+#                             one (marker kernel-cleanup), purge the old kernels
+#                             once the new one is running (ikata-agents#106:
+#                             one kernel installed).  The old kernel is never
+#                             removed while it runs: its modules stay loadable
+#                             until the reboot.
 #
 # Checks before anything changes (the same as xcespserver's, repeated here as
 # root): MANIFEST.json signed by a release key (keys in /usr/lib/xcesp/keys;
@@ -79,8 +87,37 @@ if [ "${1:-}" = "--status" ]; then
     [ -f "$STATE_DIR/state" ] && sed 's/^/  /' "$STATE_DIR/state"
     exit 0
 fi
+if [ "${1:-}" = "--boot-cleanup" ]; then
+    [ "$(id -u)" = 0 ] || exit 1
+    [ -f "$STATE_DIR/kernel-cleanup" ] || exit 0
+    exec 9>"$LOCK"
+    flock -w 600 9 || exit 1
+    DSK_DIR=$(ini_get SERVER DSK_DIR); DSK_DIR=${DSK_DIR:-$XCESP_BASE/dsk}
+    mkdir -p "$DSK_DIR/log"
+    exec >> "$DSK_DIR/log/os-patch.log" 2>&1
+    export DEBIAN_FRONTEND=noninteractive
+    K=$(dpkg-query -W -f='${Depends}' linux-image-amd64 2>/dev/null | sed 's/[ ,|].*//')
+    V=${K#linux-image-}
+    if [ -z "$K" ] || [ "$(uname -r)" != "$V" ]; then
+        log "kernel cleanup waits: running $(uname -r), target ${K:-?}"
+        exit 0
+    fi
+    OLD=$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-[0-9]*' 2>/dev/null |
+          awk -v k="$K" '$4 == "installed" && $1 != k {print $1}')
+    if [ -n "$OLD" ]; then
+        log "kernel cleanup: purging $OLD (running and keeping $K)"
+        if timeout 600 apt-get -q -y purge $OLD; then
+            log "kernel cleanup done: one kernel installed ($K)"
+        else
+            log "kernel cleanup FAILED (apt-get purge exit $?): kept for the next start"
+            exit 1
+        fi
+    fi
+    rm -f "$STATE_DIR/kernel-cleanup"
+    exit 0
+fi
 if [ "${1:-}" != "--install" ]; then
-    echo "usage: xcesp-ospatch --install | --status" >&2
+    echo "usage: xcesp-ospatch --install | --status | --boot-cleanup" >&2
     exit 2
 fi
 [ "$(id -u)" = 0 ] || { echo "xcesp-ospatch: must run as root" >&2; exit 1; }
@@ -255,6 +292,12 @@ write_state ok "$M_LEVEL" "$REBOOT" "$MSG"
 # Reboot due until the next boot (xcespserver compares this file's mtime with
 # the boot time), whatever later attempts write in `state`.
 [ "$REBOOT" = yes ] && { touch "$STATE_DIR/reboot-required"; chmod 0644 "$STATE_DIR/reboot-required"; }
+# A new kernel is installed next to the running one: the old one is purged
+# at the first XCESP start on the new kernel (--boot-cleanup, #106).
+if [ "$(dpkg-query -W -f='${Status}\n' 'linux-image-[0-9]*' 2>/dev/null | grep -c ' installed$')" -gt 1 ]; then
+    touch "$STATE_DIR/kernel-cleanup"
+    log "old kernel kept until the reboot, then purged at the next XCESP start"
+fi
 rm -rf "$WORK"
 # The bundle can be hundreds of MB; the record stays.  Nothing is staged now.
 rm -f "$BUNDLE" "$MANIFEST" "$SIG"
