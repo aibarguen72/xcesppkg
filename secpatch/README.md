@@ -60,7 +60,17 @@ before it ships:
      it must stay the XCESPKG release.
    - Don't mark it as a pre-release: `copy os-patch latest` skips pre-releases.
 3. Attach the bundle, `MANIFEST.json`, `MANIFEST.json.sig` and `PATCHES.json`.
-   For a final level, also attach its SBOM.
+   For a final level, also attach its SBOM, made from the bundle:
+
+   ```
+   python3 scripts/xcesp-sbom.py level xcesp-secpatch-deb13-NN-amd64.tgz \
+       --deliverable xcesp-secpatch-deb13-amd64 --version SEC-DEB13-NN \
+       -o sbom-xcesp-secpatch-deb13-amd64-SEC-DEB13-NN.cdx.json
+   ```
+
+   It lists every package in the bundle (purl, SHA-256 and SHA-512, licence,
+   the baseline version it replaces) and every CVE of `PATCHES.json` as a
+   resolved vulnerability of the fixed package versions.
 4. xcybsec rescans the level and closes the class B issues with the level
    reference.
 
