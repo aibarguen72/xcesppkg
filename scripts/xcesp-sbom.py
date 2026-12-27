@@ -22,6 +22,10 @@ the EU CRA / BSI TR-03183-2 guidance (CycloneDX >= 1.5).
       --npm-lock ../xcespweb/xcespweb/frontend/package-lock.json \\
       -o sbom-xcesp-x86_64-1.0.9-s1.cdx.json
   xcesp-sbom.py host --ssh xcespadmin@vm ...   (an ISO test install)
+  xcesp-sbom.py level xcesp-secpatch-deb13-01-amd64.tgz \\
+      --deliverable xcesp-secpatch-deb13-amd64 --version SEC-DEB13-01 \\
+      -o sbom-xcesp-secpatch-deb13-amd64-SEC-DEB13-01.cdx.json
+                                  (an OS patch level: its .debs + fixed CVEs)
 
 Standard library only.
 """
@@ -120,10 +124,165 @@ def prop(name, value):
     return {'name': name, 'value': value}
 
 
+def deb_members(path):
+    """(name, bytes) of the members of a .deb (an ar archive)."""
+    with open(path, 'rb') as f:
+        if f.read(8) != b'!<arch>\n':
+            raise ValueError(f'{path}: not an ar archive')
+        while True:
+            hdr = f.read(60)
+            if len(hdr) < 60:
+                return
+            name = hdr[:16].decode().strip().rstrip('/')
+            size = int(hdr[48:58].decode().strip())
+            data = f.read(size)
+            if size % 2:
+                f.read(1)
+            yield name, data
+
+
+def deb_license(path, package):
+    """License of the 'Files: *' paragraph of the package's machine-readable
+    copyright file, as the host mode reads it from /usr/share/doc."""
+    import io
+    for name, data in deb_members(path):
+        if not name.startswith('data.tar'):
+            continue
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            for m in t.getmembers():
+                # /usr/share/doc/<pkg> -> <other pkg> (linux-image-amd64): the
+                # licence is the other package's, as on an installed system.
+                if m.name.lstrip('./') == f'usr/share/doc/{package}' and m.issym():
+                    return '@' + m.linkname.rsplit('/', 1)[-1]
+                if m.name.lstrip('./') != f'usr/share/doc/{package}/copyright' or not m.isfile():
+                    continue
+                text = t.extractfile(m).read().decode('utf-8', 'replace')
+                if 'copyright-format' not in text.split('\n', 1)[0]:
+                    return ''
+                files_star = False
+                for line in text.splitlines():
+                    if re.match(r'^Files:\s*\*\s*$', line):
+                        files_star = True
+                    elif files_star and line.startswith('License:'):
+                        return line.split(':', 1)[1].strip()
+                return ''
+    return ''
+
+
+def level_sbom(args):
+    """SBOM of an OS patch level bundle (SEC-DEB13-NN): every .deb it ships,
+    hashed and checked against the bundle's apt index, plus the CVEs the level
+    fixes as CycloneDX vulnerabilities (state resolved, one entry per CVE,
+    affecting the fixed package versions)."""
+    import os
+    import tempfile
+    supplier = {'name': args.supplier}
+    with tempfile.TemporaryDirectory() as tmp:
+        with tarfile.open(args.target) as t:
+            t.extractall(tmp, filter='data')
+        top = os.path.join(tmp, os.listdir(tmp)[0])
+        patches = json.load(open(os.path.join(top, 'PATCHES.json')))
+        repo = os.path.join(top, 'repo')
+        index = {}
+        for stanza in open(os.path.join(repo, 'Packages')).read().split('\n\n'):
+            fields = dict(re.findall(r'^([\w-]+): (.*)$', stanza, re.M))
+            if 'Package' in fields:
+                index[fields['Package']] = fields
+        distro = f"debian-{patches['debian']}"
+        root_ref = f'{args.deliverable}@{args.version}'
+        components, refs, by_pkg = [], [], {}
+        for p in patches['packages']:
+            name, ver = p['package'], p['version']
+            fields = index.get(name)
+            if not fields or fields['Version'] != ver:
+                sys.exit(f'{name} {ver}: not in the bundle apt index')
+            deb = os.path.join(repo, fields['Filename'])
+            blob = open(deb, 'rb').read()
+            sha256 = hashlib.sha256(blob).hexdigest()
+            if sha256 != fields['SHA256']:
+                sys.exit(f'{deb}: SHA-256 differs from the apt index')
+            arch = fields['Architecture']
+            purl = f'pkg:deb/debian/{name}@{ver}?arch={arch}&distro={distro}'
+            c = {'type': 'library', 'bom-ref': purl, 'name': name, 'version': ver,
+                 'purl': purl, 'supplier': {'name': fields.get('Maintainer', 'debian')},
+                 'hashes': [{'alg': 'SHA-256', 'content': sha256},
+                            {'alg': 'SHA-512', 'content': hashlib.sha512(blob).hexdigest()}],
+                 'properties': [prop('deb:source', p.get('source') or name),
+                                prop('deb:source_version', p.get('source_version') or ver),
+                                prop('xcesp:origin', 'debian'),
+                                prop('xcesp:debian-archive', p.get('origin', '')),
+                                prop('xcesp:replaces-baseline-version', p.get('baseline') or ''),
+                                prop('xcesp:file', os.path.basename(deb))]}
+            if fields.get('Homepage'):
+                c['externalReferences'] = [{'type': 'website', 'url': fields['Homepage']}]
+            lic = deb_license(deb, name)
+            if lic.startswith('@'):
+                c['_doclink'], lic = lic[1:], ''
+            if lic:
+                c['licenses'] = [{'license': {'name': lic}}]
+            components.append(c)
+            refs.append(purl)
+            by_pkg[name] = (purl, p.get('cves') or [])
+        lic_of = {c['name']: c['licenses'] for c in components if 'licenses' in c}
+        for c in components:
+            link = c.pop('_doclink', None)
+            if link and link in lic_of:
+                c['licenses'] = lic_of[link]
+        if len(index) != len(components):
+            extra = sorted(set(index) - set(by_pkg))
+            sys.exit(f'bundle has packages missing from PATCHES.json: {extra}')
+
+    cves = {}
+    for purl, ids in by_pkg.values():
+        for cve in ids:
+            cves.setdefault(cve, []).append(purl)
+    vulns = [{'bom-ref': f'vuln-{cve}', 'id': cve,
+              'source': {'name': 'Debian Security Tracker',
+                         'url': f'https://security-tracker.debian.org/tracker/{cve}'},
+              'analysis': {'state': 'resolved',
+                           'detail': f'Fixed by OS patch level {args.version}: the listed '
+                                     'package versions contain the Debian fix.'},
+              'affects': [{'ref': r} for r in sorted(set(affected))]}
+             for cve, affected in sorted(cves.items())]
+
+    bundle = open(args.target, 'rb').read()
+    meta_comp = {'type': 'file', 'bom-ref': root_ref, 'name': args.deliverable,
+                 'version': args.version, 'supplier': supplier,
+                 'hashes': [{'alg': 'SHA-256', 'content': hashlib.sha256(bundle).hexdigest()},
+                            {'alg': 'SHA-512', 'content': hashlib.sha512(bundle).hexdigest()}],
+                 'properties': [prop('xcesp:distro', distro),
+                                prop('xcesp:kind', 'os-patch'),
+                                prop('xcesp:file', os.path.basename(args.target)),
+                                prop('xcesp:baseline', patches.get('baseline', '')),
+                                prop('xcesp:supersedes', patches.get('supersedes') or '')]}
+    bom = {
+        'bomFormat': 'CycloneDX', 'specVersion': '1.6',
+        'serialNumber': f'urn:uuid:{uuid.uuid4()}', 'version': 1,
+        'metadata': {
+            'timestamp': datetime.datetime.now(datetime.timezone.utc)
+                         .strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'lifecycles': [{'phase': 'build'}],
+            'tools': {'components': [{'type': 'application', 'name': 'xcesp-sbom.py',
+                                      'supplier': supplier}]},
+            'manufacturer': supplier, 'supplier': supplier,
+            'component': meta_comp,
+        },
+        'components': components,
+        'dependencies': [{'ref': root_ref, 'dependsOn': refs}],
+        'vulnerabilities': vulns,
+    }
+    with open(args.output, 'w') as f:
+        json.dump(bom, f, indent=1)
+    nlic = sum(1 for c in components if 'licenses' in c)
+    print(f'{args.output}: {len(components)} packages ({nlic} with a licence), '
+          f'{len(vulns)} CVEs resolved', file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('mode', choices=['image', 'host'])
-    ap.add_argument('target', nargs='?', help='image reference (image mode)')
+    ap.add_argument('mode', choices=['image', 'host', 'level'])
+    ap.add_argument('target', nargs='?',
+                    help='image reference (image mode) or patch level bundle .tgz (level mode)')
     ap.add_argument('--ssh', help='user@host to collect from (host mode)')
     ap.add_argument('--ssh-sudo', action='store_true',
                     help='collect as root (sudo -n) on the ssh target: the XCESP venv is not\n'
@@ -142,8 +301,10 @@ def main():
                          'index for it (e.g. frrouting=frr,frr-pythontools,libyang3)')
     ap.add_argument('-o', '--output', required=True)
     args = ap.parse_args()
-    if args.mode == 'image' and not args.target:
-        ap.error('image mode needs an image reference')
+    if args.mode in ('image', 'level') and not args.target:
+        ap.error(f'{args.mode} mode needs a target')
+    if args.mode == 'level':
+        return level_sbom(args)
 
     sec = run_collect(args)
     osr = dict(l.split('=', 1) for l in sec.get('OS', []) if '=' in l)
