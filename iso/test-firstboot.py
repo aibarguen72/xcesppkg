@@ -7,8 +7,9 @@ Run after the unattended install of the --serial-test ISO into <disk>
 available, else TCG), logs in as xcespadmin with the initial password
 (forced change), declines the first setup, installs an ssh key, and checks:
 
-  * the installer applied the security / point-release updates (late.sh)
-    and nothing is left to upgrade;
+  * the installer upgraded every package from the medium's repository and
+    removed that repository (offline install, late.sh), and nothing is left
+    to upgrade against the online Debian / FRR sources;
   * XCESP runs (xcespcli show server: MainSW = this version);
   * the package-manager hook is installed and keeps charon setuid across
     `apt-get install --reinstall strongswan-charon` (ikata-agents#101);
@@ -104,10 +105,11 @@ def main():
     run(f"mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '{key}' >> ~/.ssh/authorized_keys"
         " && chmod 600 ~/.ssh/authorized_keys")
 
-    out = sudo('grep -aE \\"upgrade (done|failed)|security source|install.sh exit\\" '
-               '/var/log/xcesp-install.log; ls /var/lib/xcesp/upgrade-pending 2>&1')
-    check('installer applied security updates', 'upgrade done' in out
-          and 'No such file' in out, out.strip().replace('\n', ' | '))
+    out = sudo('grep -aE \\"upgrade (done|failed)|install repository|security source|install.sh exit\\" '
+               '/var/log/xcesp-install.log; ls /var/lib/xcesp/upgrade-pending /var/lib/xcesp/install-repo 2>&1')
+    check('installer upgraded from the medium, repository removed',
+          'offline upgrade done' in out and 'install repository removed' in out
+          and out.count('No such file') == 2, out.strip().replace('\n', ' | '))
     if 'upgrade failed' in out:     # the apt output before it, into the log
         print(sudo('grep -aB25 \\"upgrade failed\\" /var/log/xcesp-install.log | head -25'))
 

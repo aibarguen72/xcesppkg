@@ -1,0 +1,27 @@
+#!/bin/sh
+# 45xcesp-repo — apt-setup generator of the offline XCESP installer ISO.
+#
+# Copied into /usr/lib/apt-setup/generators/ by preseed partman/early_command;
+# apt-setup runs it after 40cdrom with $1 = the sources file to append to and
+# ROOT=/target.  Copies the medium's package repository (/cdrom/xcesp/repo,
+# iso/build-iso-repo.sh) into the new system and adds it as an apt source, so
+# every package comes from the medium: no network during the install.
+#
+# A copy, not a file: line into the medium: the installer keeps the medium
+# bind-mounted inside /target only for hybrid (USB) boots; with a CD drive apt
+# mounts it on demand.  trusted=yes: the repository is a copy of the boot
+# medium itself; late.sh removes the copy and this line at the end.
+set -e
+file="$1"
+SRC=/cdrom/xcesp/repo
+DST=/var/lib/xcesp/install-repo
+[ -f "$SRC/Packages" ] || exit 0
+logger -t 45xcesp-repo "copying $SRC to $ROOT$DST"
+mkdir -p "$ROOT$DST"
+cp "$SRC"/* "$ROOT$DST"/
+{
+    echo
+    echo "# XCESP installer repository (removed at the end of the install)"
+    echo "deb [trusted=yes] file:$DST ./"
+} >> "$file"
+exit 0

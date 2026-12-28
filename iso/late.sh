@@ -22,36 +22,30 @@ chmod 0755 /target/usr/sbin/xcesp-setup
 cp /cdrom/xcesp/xcesp-firstlogin.sh /target/etc/profile.d/xcesp-firstlogin.sh
 chmod 0644 /target/etc/profile.d/xcesp-firstlogin.sh
 
-# Security updates: left out of the install (preseed services-select), added
-# here so the installed system receives them with apt.
-if ! grep -qs 'debian-security' /target/etc/apt/sources.list; then
-    printf '\n# Security updates (added by the XCESP installer)\ndeb http://security.debian.org/debian-security trixie-security main non-free-firmware\n' \
-        >> /target/etc/apt/sources.list
-    echo "security source added to /etc/apt/sources.list" >> "$LOG"
+# Packages: the installer took the base system from the medium's Debian pool
+# (13.x point release) and the rest from the medium's XCESP repository
+# (iso/45xcesp-repo, current versions of the build day).  Upgrade everything
+# to the repository's versions now, with the repository as the ONLY source
+# (no network during the install, 1.1.1).  in-target sends a command's output
+# to the installer's syslog, not to our log: the commands append to the log
+# themselves (path inside the target).  --with-new-pkgs: a kernel update is a
+# NEW package (linux-image-<abi>) that plain `apt-get upgrade` keeps back.
+REPO=/var/lib/xcesp/install-repo
+if [ -f "/target$REPO/Packages" ]; then
+    echo "deb [trusted=yes] file:$REPO ./" > /target/tmp/xcesp-repo.list
+    in-target sh -c 'export DEBIAN_FRONTEND=noninteractive; L=/var/log/xcesp-install.log
+        A="-o Dir::Etc::SourceList=/tmp/xcesp-repo.list -o Dir::Etc::SourceParts=/nonexistent"
+        apt-get -q $A update >> $L 2>&1
+        timeout 1800 apt-get -q -y $A --with-new-pkgs -o Dpkg::Options::=--force-confold upgrade >> $L 2>&1
+        echo "apt-get upgrade (install repository) exit $?" >> $L
+        test "$(apt-get -s -q $A --with-new-pkgs upgrade 2>/dev/null | grep -c ^Inst)" = 0'
+    UPGRADED=$?
+else
+    echo "WARNING: no install repository in the new system ($REPO)" >> "$LOG"
+    UPGRADED=1
 fi
-
-# ... and applied now (1.0.10): the installer takes packages from the medium /
-# main mirror without upgrading them (pkgsel/upgrade none) and does not use the
-# security source during the install, so a new system would otherwise start
-# without the published fixes.  Bounded in time; offline, the install goes on
-# and the marker tells the first login to run apt-get upgrade.
-# in-target sends a command's output to the installer's syslog, not to our
-# log: the commands append to the log themselves (path inside the target).
-# The index update is retried (security.debian.org timed out in the 1.0.9 and
-# 1.0.10 QEMU tests) and the upgrade runs with whatever indexes did download;
-# success = the security index is present and nothing is left to upgrade.
-# --with-new-pkgs: a kernel update is a NEW package (linux-image-<abi>) that
-# plain `apt-get upgrade` keeps back (1.0.10 QEMU test); nothing is removed.
-in-target sh -c 'export DEBIAN_FRONTEND=noninteractive; L=/var/log/xcesp-install.log
-    for i in 1 2 3; do
-        timeout 300 apt-get -q -o Acquire::http::Timeout=30 update >> $L 2>&1 && break
-        echo "apt-get update attempt $i failed" >> $L; sleep 10
-    done
-    timeout 1800 apt-get -q -y --with-new-pkgs -o Dpkg::Options::=--force-confold upgrade >> $L 2>&1
-    echo "apt-get upgrade exit $?" >> $L'
-if in-target sh -c 'ls /var/lib/apt/lists/*debian-security*Packages* > /dev/null 2>&1 &&
-        test "$(apt-get -s -q --with-new-pkgs upgrade 2>/dev/null | grep -c ^Inst)" = 0'; then
-    echo "security / point-release upgrade done" >> "$LOG"
+if [ "$UPGRADED" = 0 ]; then
+    echo "offline upgrade done: nothing left to upgrade from the install repository" >> "$LOG"
     # ikata-agents#106: keep only the kernel linux-image-amd64 depends on.
     # The media kernel stays installed after the upgrade (in d-i it is the
     # RUNNING kernel, so apt never removes it) and keeps its unfixed CVEs in
@@ -70,16 +64,41 @@ if in-target sh -c 'ls /var/lib/apt/lists/*debian-security*Packages* > /dev/null
         [ -n "$OLD" ] || { echo "one kernel installed: $K" >> $L; exit 0; }
         echo "linux-base linux-base/removing-running-kernel boolean false" | debconf-set-selections
         echo "purging old kernels:" $OLD "(keeping $K)" >> $L
-        timeout 600 apt-get -q -y purge $OLD >> $L 2>&1
+        A="-o Dir::Etc::SourceList=/tmp/xcesp-repo.list -o Dir::Etc::SourceParts=/nonexistent"
+        timeout 600 apt-get -q -y $A purge $OLD >> $L 2>&1
         echo "kernel purge exit $?" >> $L
         update-grub >> $L 2>&1'
     in-target sh -c 'dpkg-query -W -f="\${Package} \${Status}\n" "linux-image-[0-9]*" |
         grep " installed$"' >> "$LOG" 2>&1
 else
-    echo "WARNING: upgrade failed or incomplete (offline?): run apt upgrade" >> "$LOG"
+    echo "WARNING: offline upgrade failed or incomplete: run apt upgrade or install an OS patch level" >> "$LOG"
     mkdir -p /target/var/lib/xcesp
     touch /target/var/lib/xcesp/upgrade-pending
 fi
+
+# The install repository goes: the copy, its sources line, its apt lists.
+rm -rf "/target$REPO" /target/tmp/xcesp-repo.list
+rm -f /target/var/lib/apt/lists/*xcesp_install-repo*
+sed -i -e '/XCESP installer repository/d' -e '\#file:/var/lib/xcesp/install-repo#d' /target/etc/apt/sources.list
+echo "install repository removed" >> "$LOG"
+
+# Online sources of the installed system, never contacted during the install:
+# a site with Internet access can use apt; an offline site installs OS patch
+# levels (copy os-patch / os-patch-install).  FRR from FRR's own repository.
+if ! grep -qs '^deb http://deb.debian.org/debian trixie ' /target/etc/apt/sources.list; then
+    printf '\n# Debian (added by the XCESP installer)\ndeb http://deb.debian.org/debian trixie main non-free-firmware\ndeb http://deb.debian.org/debian trixie-updates main non-free-firmware\n' \
+        >> /target/etc/apt/sources.list
+fi
+if ! grep -qs 'debian-security' /target/etc/apt/sources.list; then
+    printf '\n# Security updates (added by the XCESP installer)\ndeb http://security.debian.org/debian-security trixie-security main non-free-firmware\n' \
+        >> /target/etc/apt/sources.list
+    echo "security source added to /etc/apt/sources.list" >> "$LOG"
+fi
+mkdir -p /target/etc/apt/keyrings
+cp /cdrom/xcesp/frrouting.gpg /target/etc/apt/keyrings/frrouting.gpg
+chmod 0644 /target/etc/apt/keyrings/frrouting.gpg
+printf '## FRRouting (FRR 10.7, added by the XCESP installer)\ndeb [signed-by=/etc/apt/keyrings/frrouting.gpg] https://deb.frrouting.org/frr trixie frr-10.7\n' \
+    > /target/etc/apt/sources.list.d/frr.list
 
 in-target sh -c 'cd /root/xcesp-install && tar xzf xcespkg-debian-*.tar.gz && \
     cd xcespkg-debian-* && XCESP_NO_PKG_INSTALL=1 ./install.sh' >> "$LOG" 2>&1

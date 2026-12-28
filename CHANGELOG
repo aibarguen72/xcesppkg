@@ -1,5 +1,36 @@
 # Changelog - xcesppkg
 
+## 1.1.1-dev29
+
+- Bundles xcespserver 1.1.1-dev18, xcespcli 1.1.1-dev17, xcespproc 1.1.1-dev13,
+  xcespwdog 1.0.2, xcespweb 1.1.1-dev3 (unchanged from dev27).
+- Offline installer ISO (1.1.1 GA requirement, owner 2026-12-23): the install
+  needs no network.
+  - iso/build-iso-repo.sh builds a flat apt repository with every package an
+    install needs (secpatch/iso-packages-deb13.txt + kernel + BIOS and UEFI
+    boot loaders + microcode, closed over dependencies; Debian main,
+    trixie-updates, trixie-security, FRR 10.7), checks each .deb's sha256 and
+    that the repository alone resolves both installs, writes MANIFEST.tsv.
+  - The apt-setup generator iso/45xcesp-repo copies /xcesp/repo into the new
+    system as its only package source; preseed: no network setup, no mirror,
+    no security/updates service; late.sh upgrades everything from the
+    repository, purges the media kernel (#106), removes the copy and writes
+    the online sources (Debian, security, FRR) that the install never uses.
+  - build-iso.sh adds the repository (built when none exists from today,
+    --refresh-repo) and fails above 1.5 GB; the ISO is about 1.1 GB.
+  - Tested in QEMU: BIOS with no NIC (test-firstboot 7/7), BIOS with two NICs
+    (no question, no DHCP), UEFI with no NIC (boots to login, kernel 6.12.122).
+- Serial console install: the BIOS and UEFI boot menus are also shown on, and
+  read from, the serial port (isolinux ttyS0, GRUB ttyS0 + ttyS1), and two new
+  entries install with the installer and the installed system's console on
+  ttyS0 or ttyS1 (115200 8N1), labelled "ttyS0: Install XCESP (ERASES THE
+  FIRST DISK)" / "ttyS1: ...".  No timeout, as before.  Tested in QEMU driven
+  only through the serial ports: BIOS menu on ttyS0 -> ttyS0 and ttyS1
+  entries, UEFI menu on ttyS0 and on ttyS1 -> installer on that port.
+- Release test: dev29 ISO (1.1 GB) offline install, no NIC, test-firstboot 7/7.
+- iso/test-firstboot.py: the first check reads the offline upgrade and the
+  removal of the install repository.
+
 ## 1.1.1-dev28
 
 - Bundles xcespserver 1.1.1-dev18, xcespcli 1.1.1-dev17, xcespproc 1.1.1-dev13,
