@@ -600,6 +600,37 @@
   interfaces, network bridges); preflight checks
   `net.netfilter.nf_conntrack_max`.
 
+## 1.0.15
+
+- Bundles xcespserver 1.0.8, xcespcli 1.0.7, xcespproc 1.0.9, xcespwdog 1.0.2,
+  xcespweb 1.0.1 with Debian OS security-patch levels for ISO hosts
+  (ikata-agents#119, ported from the 1.1 line, owner 2026-12-28): `copy
+  os-patch <scp/sftp/ftp url|latest|file> staged`, `os-patch-install [force]`
+  and `show os-patch` install the signed, cumulative levels `SEC-DEB13-NN`
+  (SEC-DEB13-01 published 2026-12-24) also on devices with no Internet access.
+  The level follows the version in `show server`, SNMP `sysDescr` and
+  `xcespSoftwareVersion`.  xcespcli: a detail show of an unknown object prints
+  an error and exits 1.
+- New root helper `scripts/xcesp-ospatch` (`/usr/lib/xcesp/xcesp-ospatch
+  --install | --status | --boot-cleanup`): repeats every check as root
+  (release-key signature with /usr/lib/xcesp/keys, Debian release, no
+  downgrade, sha256), upgrades the installed packages older than the bundle
+  from a private local apt source (no network, host sources untouched),
+  records /var/lib/xcesp/os-patch/{level,state,history.jsonl,reboot-required};
+  a level with a new kernel purges the old kernels at the first start on the
+  new one.  Installed by install.sh and refreshed by xcesp-activate from
+  mainsw (CLI upgrade path), with the release public keys; sudoers rule
+  `xcesp-reboot` allows it.
+- `secpatch/`: level build (`build-secpatch.sh`), `make sign-secpatch`,
+  `xcesp-sbom.py level` (SBOM of a level); cfg/xcespserver.ini documents
+  OS_PATCH_RELEASES_URL / OS_PATCH_DOWNLOAD_URL.
+- Security container rebuilds (`XCESP_CTR_TAG=<ver>-sN`) build without the
+  layer cache: the first 1.0.14-s1 build reused the cached `apt-get upgrade`
+  layer and carried no new fixes.  1.0.14-s1 images published 2026-12-28
+  (#111 #118 #122).
+- iso/test-firstboot.py waits up to 2 minutes for `show server`.
+- Manual: new page "Operating-system security patches".
+
 ## 1.0.14
 
 - Bundles xcespserver 1.0.7, xcespcli 1.0.6, xcespproc 1.0.9, xcespwdog 1.0.2 (binaries
