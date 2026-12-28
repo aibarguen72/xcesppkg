@@ -34,8 +34,11 @@ trap 'rm -f "$DOCKER_DIR/$TARBALL_NAME"' EXIT
 # XCESP_CTR_TAG: image version for a security rebuild of a released
 # tarball (e.g. 1.0.9-s1), as in container/build.sh.
 TAG="xcesp-modem:${XCESP_CTR_TAG:-$VERSION}-arm64"
-echo "==> building $TAG from $TARBALL_NAME"
-podman build --pull=always \
+# A security rebuild (XCESP_CTR_TAG=<ver>-sN) must re-run apt-get upgrade:
+# a cached upgrade layer from the original build would carry no new fixes.
+NOCACHE=(); [ -n "${XCESP_CTR_TAG:-}" ] && NOCACHE=(--no-cache)
+echo "==> building $TAG from $TARBALL_NAME ${NOCACHE[*]}"
+podman build --pull=always "${NOCACHE[@]}" \
     --platform=linux/arm64 \
     --build-arg XCESPPKG_TARBALL="$TARBALL_NAME" \
     -t "$TAG" \
