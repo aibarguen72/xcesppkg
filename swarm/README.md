@@ -54,6 +54,8 @@ xcesp-swarm scale preprod +1 --fresh --wait --json   # one new device at the end
 xcesp-swarm cli preprod 7              # xcespcli on preprod-007
 xcesp-swarm reset preprod 7 [--soft]   # back to the seed, wait until up
 xcesp-swarm recreate preprod 7|all     # apply changed networks / LINKS / ports (state kept)
+xcesp-swarm upgrade preprod --image xcesp:1.1.1 [--devices 1,5|3-6|all] --json
+                                       # devices to another image, one at a time, state kept
 xcesp-swarm exec preprod all -- head -1 /var/xcesp/mainsw/VERSION
 xcesp-swarm down preprod               # stop everything, keep containers + state
 xcesp-swarm destroy preprod [--purge]  # remove containers + networks [+ state]
@@ -281,6 +283,10 @@ layout as `xcesp-ctr.sh`, see `../container/README.md`.
 * Linux bridges do not forward link-local multicast (STP, LACP, LLDP) on
   net1/net2 by default. If a test needs them, set
   `/sys/class/net/xs<id>n<k>/bridge/group_fwd_mask`.
-* Software upgrade: set `IMAGE` in the definition, then
-  `xcesp-swarm destroy <swarm> --yes && xcesp-swarm up <swarm>`. The state
-  is kept.
+* Software upgrade: `podman load -i` the new image, then
+  `xcesp-swarm upgrade <swarm> --image xcesp:<tag>` (all devices, one at a
+  time, state kept; the image becomes the swarm's `IMAGE`) or
+  `--devices <list>` for a rehearsal on some devices (they keep their own
+  image, `<state>/image`, across recreate / up / reset). Delegated to group
+  `xnms` for the swarms in `UPGRADE_SWARMS` (`delegate.conf`).
+  XNMS-INTERFACE.md §3.4.

@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.7.0, 2026-12-24)
+# XCESP ↔ xNMS interface agreement (version 4.8.0, 2026-12-29)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -146,6 +146,20 @@ swarms that name the same file share the key. Precedence: device seed
 key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
+
+**Changes in version 4.8.0** (xNMS wish list K1 of 2026-12-29, owner-approved for the
+1.1.1 GA): software and OS-patch upgrades from xNMS in two steps, push then activate
+(§2.6). Stable keys `server/sw/backup/release` (and the not-stable
+`server/sw/backup/version`) for the staged release (§2.2). Fixes: `copy` and
+`ssh-key push` no longer ask for a password without a terminal, so `-c "copy sw
+<url> backup-sw"` with key authentication exits 0 when it works (before: the prompt
+alone made it exit 1, and the command waited while stdin stayed open); the prompt in a
+terminal no longer counts as an error under `-c`; `os-patch-install` refused for the
+role exits 2 (was 1). New swarm command `upgrade <swarm> --image xcesp:<tag>
+[--devices ...]`: devices move to another image one at a time with their state kept,
+JSON result, delegated for the swarms in the new `delegate.conf` key `UPGRADE_SWARMS`
+(§3.4). Fix: a device that `scale +k` started kept the swarm's scale lock open (its
+conmon inherited it), so the next `scale` of that swarm waited 120 s and was refused.
 
 **Changes in version 4.7.0** (owner decision on ikata-agents#119, 2026-12-24; ships
 in xcesppkg 1.1.1-dev27): Debian OS security-patch levels on nodes installed from the
@@ -549,6 +563,8 @@ without a running web interface, read `server/sw/main/release` and
 | `server/detected/arch` | `x86_64` \| `arm64` |
 | `server/sw/main/release` | the running platform version, bare: `1.1.1-dev1`, `1.1.1` (the version token of `/var/xcesp/mainsw/VERSION`). Empty when XCESP does not run from an installed package (development tree). *Key exists from xcespserver 1.1.1-dev2*; read it with the one-key form once step 5 ships. |
 | `server/sw/main/release-full` | the release, then the Debian OS patch level when one is installed, one space apart: `1.1.1 SEC-DEB13-02`; equal to `server/sw/main/release` when no level is installed. The owner's form for fields that carry one string (*xcespserver 1.1.1-dev18*) |
+| `server/sw/backup/release` | the release staged in the backup slot, bare like `server/sw/main/release`: set by `copy sw <src> backup-sw` when the copy succeeds, swapped with the main release by `software-install`. Empty when the slot is empty or XCESP does not run from an installed package. *Key exists from xcespserver 1.1.1-dev2 (xcesppkg 1.1.1-dev3); not on 1.0.x nodes.* Stable from 4.8.0 (§2.6) |
+| `server/sw/backup/version` | the full first line of the backup slot's `VERSION`, like `server/sw/main/version`: for people, **not stable** |
 | `server/os-patch/level` | installed Debian OS patch level, `SEC-DEB<major>-<NN>` (levels are cumulative: a higher NN contains every lower one); empty when none is installed, and always empty on containers and non-Debian hosts (*xcespserver 1.1.1-dev18*) |
 | `server/os-patch/state` | result of the last `os-patch-install`: `running` \| `ok` \| `failed`; empty when none ran |
 | `server/os-patch/staged` | level staged by `copy os-patch ... staged` and not installed yet; empty when none |
@@ -693,6 +709,76 @@ type`): sshd runs the ForceCommand through the login shell, and `xcesp-login`
 took that as a remote command. `ssh <user>@node "<command>"`, `--merge-config -`
 and `--replace-config -` were not affected. From dev26 the interactive login
 opens the CLI.
+
+### 2.6 Upgrading a node from xNMS: push, then activate (4.8.0, *xcesppkg 1.1.1 GA*)
+
+Nodes installed from the ISO or a tarball (not swarm devices: §3.4). The release file,
+its `MANIFEST.json` and `MANIFEST.json.sig` lie side by side on a file server that
+the node reaches by SCP or SFTP. Every command below runs as
+`ssh xnms@node "<command>"` (role 1; `copy` needs role 1-3, `os-patch-install` role
+1-2) with the exit codes of §2: 0 done, 1 failed (the reason on stderr as
+`error: <reason>`), 2 usage or role, 3 no xcespserver.
+
+**Authentication to the file server.** Key authentication: the node's identity
+(`ssh-key generate`, then `ssh-key push scp://<user>@<server>` once, from a terminal,
+with the server password) is in the server account's `authorized_keys`. Without a
+terminal `copy` asks nothing: no password prompt (*xcespcli 1.1.1 GA*; older
+releases: see the note at the end) and no host-key question (first contact accepted
+and recorded in `/home/xcesp/.ssh/known_hosts`; a later key change is refused with
+exit 1). A password can also be given in the URL (`scp://user:pass@host/...`), but it
+then appears in the node's command history and logs: use keys.
+
+**Step 1, push (node stays in service):**
+
+    ssh xnms@node "copy sw scp://<user>@<server>/<path>/xcespkg-debian-<v>.tar.gz backup-sw" </dev/null
+
+(`xcespkg-<v>.tar.gz` on non-Debian hosts; `sftp://` works the same.) The command
+returns when the file is copied, its signature checked against the signed
+`MANIFEST.json` and the release unpacked into the backup slot: exit 0, and
+`show status server server/sw/backup/release` then prints `<v>`. Keep the SSH
+session open until the command returns: closing it cancels the transfer, deletes the
+partial file and leaves the backup slot as it was. There is no time limit on the
+transfer and no progress key; on failure (no route, authentication, a bad signature,
+not enough space) exit 1 with the reason, and the backup slot is unchanged.
+
+**Step 2, activate (restarts the node):**
+
+    ssh xnms@node "software-install force"     # swap main <-> backup, returns at once
+    ssh xnms@node "reboot force"               # full restart from the new main slot
+
+`software-install force` swaps the slots and exits 0 within a second; the release's
+voice libraries are then installed in the background (at most 5 min; without internet
+it logs a warning and the node runs without them; it does not block the reboot).
+Without `force` it asks and, with no terminal, prints `cancelled` and exits 1 (§2).
+`reboot force` returns when the restart has started; the session then closes. The
+upgrade worked when the node answers `-c` again and:
+
+* `server/sw/main/release` = `<v>`;
+* `server/restart-needed` = `false`;
+* `server/config/saved` = `true` (the saved config is kept across the swap and the
+  reboot; commit and `save` before step 2: an unsaved running config is lost by the
+  reboot).
+
+Rollback = step 2 again: the previous release is now in the backup slot. Run step 1
+again for a newer release. `copy sw latest backup-sw` downloads from the public
+GitHub releases and needs internet: xNMS uses its own file server.
+
+**OS patch level (Debian ISO nodes only).** The same two steps:
+
+    ssh xnms@node "copy os-patch scp://<user>@<server>/<path>/xcesp-secpatch-deb13-<NN>-amd64.tgz staged" </dev/null
+    ssh xnms@node "os-patch-install force"
+
+The copy behaves like `copy sw` (signed check; `server/os-patch/staged` = the level
+when it returns 0). `os-patch-install force` starts the install detached and exits 0
+at once; follow `server/os-patch/state` (`running`, then `ok` or `failed`) and reboot
+(`reboot force`) when `server/os-patch/reboot-required` is `true`. Refused for the
+role: exit 2. On a container the level is refused (`this is a container: OS patches
+come with a rebuilt image`, exit 1).
+
+**Older nodes.** Up to 1.1.1-dev29 a `copy` without a password in the URL printed a
+password prompt on stderr and read stdin: run it with stdin closed (`</dev/null`, as
+above) and judge the result by `server/sw/backup/release`, not by the exit status
+(the prompt made it 1). `os-patch-install` refused for the role exited 1.
 
 ## 3. Resetting a device (request 2)
 
@@ -1022,6 +1108,53 @@ until `recreate` (operator, §4); `up` warns about it.
   `-k`.
 * Sandboxes (`sbx-*`) are not scaled: they are created with their size
   (§3.2).
+
+### 3.4 Moving swarm devices to another image (4.8.0, *xcesp-swarm in xcesppkg 1.1.1 GA, no new image*)
+
+`copy sw` / `software-install` do not last on a device: the software lives in the
+image, and it is lost when the container is re-created. A swarm device changes release
+by changing image:
+
+    podman load -i xcesp-<tag>.tar                        # operator, on the swarm host
+    sudo -n /usr/local/sbin/xcesp-swarm-delegate upgrade preprod --image xcesp:<tag> \
+         [--devices <list>|all] [--expect-version <v>] [--timeout <sec>] [--keep-going] --json
+
+* **Devices.** `all` (default) or a list: `1,5,7`, `3-6`, `preprod-001 preprod-002`.
+  One device at a time (rolling): the device's container is removed and created again
+  from the new image with the **same state directory** (config, startup config, SSH
+  host keys and `xnms` keys, licence identity, secrets key, `dsk/`, `log/`), then the
+  command waits until its CLI and SSH answer (`--timeout`, default 300 s per device,
+  30..3600). The other devices stay in service.
+* **First failure stops.** A device that does not come up within the timeout ends the
+  call; the devices after it are `skipped` (with `--keep-going` the call goes on).
+  The failed device keeps the new image; `upgrade ... --image <old> --devices <it>`
+  moves it back.
+* **Image of the swarm.** When every device of the swarm runs the new image after a
+  successful call, it becomes the swarm's pinned image (`IMAGE` in the definition,
+  used for devices added by `scale`), `"pinned":true`. After a call with some
+  devices only, those devices keep their own image: the inventory's per-device
+  `image` / `xcesp_version` (§5) show it, and `recreate`, `up` and `reset` keep it.
+* **Refused, exit 2, nothing changed:** image not loaded, not an XCESP image,
+  `--expect-version` differs from the image's version, a device outside 1..`NODES`,
+  another `scale` or `upgrade` of the swarm running (waits up to 120 s first), a
+  swarm not in `UPGRADE_SWARMS`, an option that is not delegated.
+* **Result.** With `--json`, one line on stdout:
+
+  ```json
+  {"swarm":"preprod","image":"xcesp:1.1.1","xcesp_version":"1.1.1","result":"done","pinned":true,
+   "devices":[{"device":"preprod-001","from":"xcesp:1.1.1-dev25","result":"up","seconds":16.9}]}
+  ```
+
+  `result` = `done` | `failed`; per device `result` = `up` | `timeout` | `failed` |
+  `skipped`, `from` = the image it ran before. Additive fields may follow (§5
+  stability rule). **Exit status:** 0 every listed device up; 1 any device not up;
+  2 refused.
+* **Delegation.** `delegate.conf` key `UPGRADE_SWARMS="preprod twins"` (empty = none;
+  `xcesp-swarm install` writes the key, empty, into a new file; add it by hand to an
+  existing one). `--image` must be `xcesp:<tag>`. Loading the image file stays an
+  operator step (root on the host); there is no image signature check yet.
+* **Twins** follow the version of the node they mirror (§6.1): upgrade a twin together
+  with its field node, with the twin's device list.
 
 ## 4. Ports and topology (request 3)
 
@@ -1499,6 +1632,12 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
     `server/sw/main/release-full` status keys; detail `show` of an unknown
     object exits 1. *Ships in xcesppkg 1.1.1-dev27 (the keys matter on ISO
     nodes; swarm nodes report them empty).*
+
+13. **Upgrades from xNMS (4.8.0, wish list K1)**: two-step node upgrade and OS patch
+    (§2.6), `server/sw/backup/release` stable (§2.2), no password prompt without a
+    terminal, `os-patch-install` role exit 2, swarm `upgrade` + `UPGRADE_SWARMS`
+    (§3.4), scale lock fix. *Ships in xcesppkg 1.1.1 (GA); the swarm part needs no
+    new image (xcesp-swarm on the host; `xcesp-swarm install` for the delegate).*
 
 ## 9. Decisions
 

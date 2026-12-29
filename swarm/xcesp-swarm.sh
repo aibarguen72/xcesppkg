@@ -47,6 +47,12 @@
 #   restart <swarm> [<dev>]      restart one device or all
 #   recreate <swarm> <dev>|all   re-create the container (state kept): applies
 #                                changed networks, LINKS or ports files
+#   upgrade <swarm> --image <img> [--devices <list>|all] [--expect-version <v>]
+#           [--timeout <sec>] [--keep-going] [--json]
+#                                move devices to another image, one at a time,
+#                                state kept (XNMS-INTERFACE §3.4); <list> =
+#                                "1,5,7", "3-6", "001 002"; all devices = the
+#                                image becomes the swarm's IMAGE
 #   reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]
 #                                back to the seed: stop, wipe cfg + config state,
 #                                seed, start, wait until up (XNMS-INTERFACE §3);
@@ -450,8 +456,10 @@ set_license_enforce() {
 start_node() {
     local i="$1" c st
     c=$(cname "$i")
+    # fds 8/9 = the scale/upgrade and reset locks: closed for podman, else
+    # the container's conmon inherits them and holds the lock for its life.
     if ctr_exists "$c"; then
-        "$ENGINE" start "$c" >/dev/null
+        "$ENGINE" start "$c" >/dev/null 8>&- 9>&-
         return
     fi
     st="$STATE_DIR/$(hname "$i")"
@@ -472,8 +480,16 @@ start_node() {
     [ -n "$MEMORY" ] && args+=(--memory "$MEMORY")
     args+=(-v "$st/cfg:/var/xcesp/cfg:Z" -v "$st/lib:/var/lib/xcesp:Z"
            -v "$st/dsk:/var/xcesp/dsk:Z" -v "$st/log:/var/xcesp/log:Z"
-           -v /lib/modules:/lib/modules:ro "$IMAGE")
-    "$ENGINE" "${args[@]}" >/dev/null
+           -v /lib/modules:/lib/modules:ro "$(device_image "$i")")
+    "$ENGINE" "${args[@]}" >/dev/null 8>&- 9>&-
+}
+
+# Image a device is created from: its own image after `upgrade --devices`
+# (file <state>/image, kept across recreate / up), else the swarm's IMAGE.
+device_image() {
+    local f="$STATE_DIR/$(hname "$1")/image" img=""
+    [ -r "$f" ] && img=$(head -n1 "$f" | tr -d '\r\n')
+    echo "${img:-$IMAGE}"
 }
 
 stop_node()   { "$ENGINE" stop -t 40 "$(cname "$1")" >/dev/null; }
@@ -520,7 +536,7 @@ image_version() {
 node_image() {
     local img
     img=$("$ENGINE" container inspect -f '{{.ImageName}}' "$(cname "$1")" 2>/dev/null) || img=""
-    echo "${img:-$IMAGE}" | sed 's|^localhost/||'
+    echo "${img:-$(device_image "$1")}" | sed 's|^localhost/||'
 }
 # SSH host key fingerprints from the device's state dir: "ed25519 SHA256:.." lines.
 node_hostkeys() {
@@ -993,6 +1009,118 @@ cmd_recreate() {
     echo "re-created; XCESP takes ~1 min to come up: xcesp-swarm status $SWARM"
 }
 
+# upgrade <swarm> --image <img> [--devices <list>|all] [--expect-version <v>]
+#         [--timeout <sec>] [--keep-going] [--json]     (XNMS-INTERFACE §3.4)
+# Rolling: one device at a time, re-created from the new image with its state
+# directory (config, keys, identity, dsk, log) kept, then waited for until up.
+# Stops at the first device that does not come up (the rest: skipped) unless
+# --keep-going.  All devices upgraded and up: the new image becomes the
+# swarm's IMAGE.  Some devices: they keep their own image (<state>/image).
+upgrade_refuse() { echo "xcesp-swarm: upgrade: $*" >&2; exit 2; }
+cmd_upgrade() {
+    local img="" devs="all" expectv="" tmo=300 keep=0 json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --image)          img="${2:-}"; shift 2 || upgrade_refuse "--image needs an image" ;;
+            --devices)        devs="${2:-}"; shift 2 || upgrade_refuse "--devices needs a list" ;;
+            --expect-version) expectv="${2:-}"; shift 2 || upgrade_refuse "--expect-version needs a version" ;;
+            --timeout)        tmo="${2:-}"; shift 2 || upgrade_refuse "--timeout needs seconds" ;;
+            --keep-going) keep=1; shift ;;
+            --json)       json=1; shift ;;
+            *) upgrade_refuse "unknown option $1" ;;
+        esac
+    done
+    [ -n "$img" ] || upgrade_refuse "usage: upgrade <swarm> --image <image> [--devices <list>|all] [--expect-version <v>] [--timeout <sec>] [--keep-going] [--json]"
+    [[ "$img" =~ ^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?$ ]] || upgrade_refuse "bad image name '$img'"
+    [[ "$tmo" =~ ^[0-9]+$ ]] && [ "$tmo" -ge 30 ] && [ "$tmo" -le 3600 ] || upgrade_refuse "--timeout must be 30..3600"
+    need_engine
+    "$ENGINE" image exists "$img" || upgrade_refuse "image $img not loaded (podman load -i <file>)"
+    local ver; ver=$(image_version "$img")
+    [ -n "$ver" ] || upgrade_refuse "image $img has no /var/xcesp/mainsw/VERSION (not an XCESP image)"
+    [ -z "$expectv" ] || [ "$expectv" = "$ver" ] || upgrade_refuse "image $img is XCESP $ver, not $expectv"
+    mkdir -p "$STATE_DIR"
+    exec 8>"$STATE_DIR/.scale.lock"            # one size or image change at a time
+    flock -w 120 8 || upgrade_refuse "another scale or upgrade of $SWARM is running"
+    load_conf "$SWARM"
+    # Device list: all, or "1,5,7" / "001 002" / "3-6" (devices 1..NODES)
+    local list=() d a b
+    if [ "$devs" = all ]; then
+        list=($(seq 1 "$NODES"))
+    else
+        for d in ${devs//,/ }; do
+            if [[ "$d" =~ ^([0-9]{1,3})-([0-9]{1,3})$ ]]; then
+                a=$((10#${BASH_REMATCH[1]})); b=$((10#${BASH_REMATCH[2]}))
+                [ "$a" -le "$b" ] || upgrade_refuse "bad range '$d'"
+                list+=($(seq "$a" "$b"))
+            elif [[ "$d" =~ ^[0-9]{1,3}$ || "$d" =~ ^$SWARM-[0-9]{3}$ ]]; then
+                list+=($((10#${d##*-})))
+            else
+                upgrade_refuse "bad device '$d'"
+            fi
+        done
+        list=($(printf '%s\n' "${list[@]}" | sort -nu))
+    fi
+    [ "${#list[@]}" -gt 0 ] || upgrade_refuse "no devices"
+    for d in "${list[@]}"; do
+        [ "$d" -ge 1 ] && [ "$d" -le "$NODES" ] || upgrade_refuse "$(hname "$d") is not a device of $SWARM (1..$NODES)"
+    done
+    ensure_networks
+
+    local rows=() failed=0 stop=0 i from res secs t0 st
+    for i in "${list[@]}"; do
+        from=$(node_image "$i")
+        if [ "$stop" = 1 ]; then
+            rows+=("$i|$from|skipped|0"); continue
+        fi
+        t0=$(date +%s%N); res=up
+        st="$STATE_DIR/$(hname "$i")"
+        mkdir -p "$st"
+        echo "$img" > "$st/image.new"
+        if ! remove_node "$i"; then
+            res=failed; rm -f "$st/image.new"
+        else
+            mv -f "$st/image.new" "$st/image"
+            if ! start_node "$i"; then res=failed
+            elif ! wait_up "$i" "$img" "$tmo"; then res=timeout   # state kept: no first-start line
+            fi
+        fi
+        secs=$(awk -v a="$t0" -v b="$(date +%s%N)" 'BEGIN { printf "%.1f", (b - a) / 1e9 }')
+        rows+=("$i|$from|$res|$secs")
+        [ "$json" = 1 ] || echo "$(hname "$i"): $from -> $img: $res after ${secs} s"
+        if [ "$res" != up ]; then
+            failed=$((failed + 1)); [ "$keep" = 1 ] || stop=1
+        fi
+    done
+
+    # Every device of the swarm on the new image: it becomes the swarm's image.
+    local pinned=false n
+    if [ "$failed" = 0 ]; then
+        n=0
+        for i in $(seq 1 "$NODES"); do [ "$(device_image "$i")" = "$img" ] && n=$((n + 1)); done
+        if [ "$n" = "$NODES" ]; then
+            sed -i "s|^IMAGE=.*|IMAGE=\"$img\"|" "$ETC/$SWARM.conf"
+            IMAGE="$img"
+            for i in $(seq 1 "$NODES"); do rm -f "$STATE_DIR/$(hname "$i")/image"; done
+            pinned=true
+        fi
+    fi
+    write_inventory
+
+    local result=done; [ "$failed" = 0 ] || result=failed
+    if [ "$json" = 1 ]; then
+        local out="" r
+        for r in "${rows[@]}"; do
+            IFS='|' read -r i from res secs <<< "$r"
+            out+="${out:+,}{\"device\":\"$(hname "$i")\",\"from\":\"$from\",\"result\":\"$res\",\"seconds\":$secs}"
+        done
+        printf '{"swarm":"%s","image":"%s","xcesp_version":"%s","result":"%s","pinned":%s,"devices":[%s]}\n' \
+            "$SWARM" "$img" "$ver" "$result" "$pinned" "$out"
+    else
+        echo "upgrade of $SWARM to $img (XCESP $ver): $result$( [ "$pinned" = true ] && echo ", now the swarm's image")"
+    fi
+    [ "$failed" = 0 ]
+}
+
 cmd_down() {
     need_engine
     local nodes; nodes=$(existing_nodes)
@@ -1360,11 +1488,16 @@ SCALE_SWARMS=""
 SCALE_MAX_NODES=60
 SCALE_MAX_STEP=1
 SCALE_MIN_FREE_MB=2048
+# Upgrades (XNMS-INTERFACE §3.4): group xnms may move devices of these swarms
+# to another loaded image ("preprod twins").  Empty = none.
+UPGRADE_SWARMS=""
 EOF
         chmod 0644 "$ETC/delegate.conf"
     elif ! grep -q '^[[:space:]]*SCALE_SWARMS' "$ETC/delegate.conf"; then
         echo "  note: $ETC/delegate.conf has no SCALE_* keys: scale is not delegated (XNMS-INTERFACE §3.3)"
     fi
+    grep -q '^[[:space:]]*UPGRADE_SWARMS' "$ETC/delegate.conf" \
+        || echo "  note: $ETC/delegate.conf has no UPGRADE_SWARMS key: upgrade is not delegated (XNMS-INTERFACE §3.4)"
     echo "installed /usr/local/sbin/xcesp-swarm-delegate and /etc/sudoers.d/xcesp-swarm"
     echo "  delegated swarms: $(sed -n 's/^DELEGATE_SWARMS=//p' "$ETC/delegate.conf") ($ETC/delegate.conf)"
     getent group xnms >/dev/null || warn "group xnms does not exist yet (groupadd xnms; usermod -aG xnms <xnms user>)"
@@ -1472,6 +1605,7 @@ case "$cmd" in
     secrets-key) load_conf "${1:-}"; shift; cmd_secrets_key "$@" ;;
     reset)     load_conf "${1:-}"; shift; cmd_reset "$@" ;;
     recreate)  load_conf "${1:-}"; shift; cmd_recreate "$@" ;;
+    upgrade)   load_conf "${1:-}"; shift; cmd_upgrade "$@" ;;
     help|-h|--help) sed -n '2,/^set -euo/p' "$SELF" | sed '$d; s/^# \{0,1\}//' ;;
     *) die "unknown command '$cmd' (xcesp-swarm help)" ;;
 esac

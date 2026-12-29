@@ -1,5 +1,36 @@
 # Changelog - xcesppkg
 
+## 1.1.1
+
+- XCESP 1.1.1 (GA), the first normal release of the 1.1 line: every component
+  at 1.1.1 (xcespserver, xcespcli, xcespproc, xcespwdog, xcespweb, xcespconfig,
+  xcespschema, xcespmap, xcesp-on-rtr, xcesp-on-pw, xcesp-on-xc, xcesppy,
+  xcesp-l2tpv3d, shared libraries, xcesptest). Content: the 1.1.1-dev1..dev29
+  entries below (release notes: doc/docs/release-notes/1.1.md). Deliverables:
+  x86_64 and Debian tarballs, offline installer ISO, x86 container, ARM64
+  tarball and modem container, signed MANIFEST.json, CycloneDX SBOMs.
+- Bundles xcespcli 1.1.1 with the xNMS upgrade fixes: `copy` asks no password
+  without a terminal (exit 0 when it works), `os-patch-install` role refusal
+  exits 2.
+- swarm/xcesp-swarm.sh: new `upgrade <swarm> --image <img> [--devices
+  <list>|all] [--expect-version <v>] [--timeout <sec>] [--keep-going]
+  [--json]`: devices are re-created from another loaded image one at a time,
+  state directory kept, waited for until CLI and SSH answer; first failure
+  stops (rest `skipped`); all devices upgraded = the image becomes the
+  swarm's IMAGE; a subset keeps its own image in `<state>/image`
+  (`device_image`, used by start/recreate/up and the inventory).  Exit 0 /
+  1 / 2 (refused), one JSON line with `--json`.  Tested on a local rootless
+  2-device swarm dev24 -> dev25 (one device, all, back, refusals).
+- swarm: fix: `start_node` closes the lock fds 8/9 for podman, so a device
+  started by `scale +k` (or `upgrade`) no longer keeps the swarm's
+  `.scale.lock` open through its conmon (the next scale waited 120 s and was
+  refused).
+- swarm/xcesp-swarm-delegate.sh: `upgrade` delegated for the swarms in the new
+  `delegate.conf` key `UPGRADE_SWARMS` (`--image xcesp:<tag>` only).
+- swarm/XNMS-INTERFACE.md 4.8.0 (xNMS wish list K1): §2.6 node upgrade and OS
+  patch in two steps, `server/sw/backup/release` stable (§2.2), §3.4 swarm
+  upgrade, delivery item 13.
+
 ## 1.1.1-dev29
 
 - Bundles xcespserver 1.1.1-dev18, xcespcli 1.1.1-dev17, xcespproc 1.1.1-dev13,

@@ -19,6 +19,10 @@
 #                      add k devices after the highest one (fresh state, seed,
 #                      wait until up) or remove the k highest (state deleted);
 #                      only swarms in SCALE_SWARMS (XNMS-INTERFACE §3.3)
+#   upgrade <swarm> --image xcesp:<tag> [--devices <list>|all]
+#           [--expect-version <v>] [--timeout <sec>] [--keep-going] [--json]
+#                      move devices to another loaded image, one at a time,
+#                      state kept; only swarms in UPGRADE_SWARMS (§3.4)
 #   sandbox create sbx-<name> --nodes N --image xcesp:<tag> --seed-dir <dir>
 #                  [--nets "<n1> <n2>.."] [--links "<a>:<if>-<b>:<if> .."]
 #   sandbox up|down|destroy sbx-<name>
@@ -42,6 +46,8 @@
 #                     a step above 1 needs --expect)
 #   SCALE_MIN_FREE_MB=2048     host memory that must stay available after adding
 #                     (default 2048)
+# and `upgrade` (XNMS-INTERFACE §3.4) by:
+#   UPGRADE_SWARMS="preprod twins" swarms whose devices may change image; empty = none
 # Seed files are read as the calling user (sudo's SUDO_USER), never as
 # root: only <dir>/default/{xcespserver.conf,ports} and
 # <dir>/sbx-<name>-NNN/{xcespserver.conf,ports}, regular files (no
@@ -87,8 +93,9 @@ SC_SWARMS=$(conf_get SCALE_SWARMS '^[a-z0-9 -]*$')
 SC_MAX=$(conf_get SCALE_MAX_NODES '^[0-9]{1,3}$')
 SC_STEP=$(conf_get SCALE_MAX_STEP '^[0-9]{1,3}$'); SC_STEP=${SC_STEP:-1}
 SC_FREE=$(conf_get SCALE_MIN_FREE_MB '^[0-9]{1,7}$'); SC_FREE=${SC_FREE:-2048}
-[ -n "${ALLOWED// /}" ] || [ -n "$SB_ROOT" ] || [ -n "${SC_SWARMS// /}" ] \
-    || refuse "DELEGATE_SWARMS, SANDBOX_SEED_ROOT and SCALE_SWARMS are empty in $CONF: nothing is delegated"
+UP_SWARMS=$(conf_get UPGRADE_SWARMS '^[a-z0-9 -]*$')
+[ -n "${ALLOWED// /}" ] || [ -n "$SB_ROOT" ] || [ -n "${SC_SWARMS// /}" ] || [ -n "${UP_SWARMS// /}" ] \
+    || refuse "DELEGATE_SWARMS, SANDBOX_SEED_ROOT, SCALE_SWARMS and UPGRADE_SWARMS are empty in $CONF: nothing is delegated"
 
 is_sandbox() { [[ "$1" =~ ^sbx-[a-z0-9-]{1,20}$ ]] && [[ "$1" != *- ]]; }
 swarm_ok() {
@@ -117,6 +124,19 @@ scale_ok() {
         fi
     done
     refuse "scale: swarm '$s' is not in SCALE_SWARMS ($CONF)"
+}
+
+# Image changes: only the swarms in UPGRADE_SWARMS.
+upgrade_ok() {
+    local s="$1" a
+    [[ "$s" =~ ^[a-z][a-z0-9-]{0,23}$ ]] && [[ "$s" != *- ]] || refuse "bad swarm name '$s'"
+    for a in $UP_SWARMS; do
+        if [ "$a" = "$s" ]; then
+            [ -f "$ETC/$s.conf" ] || refuse "swarm '$s' is not defined"
+            return 0
+        fi
+    done
+    refuse "upgrade: swarm '$s' is not in UPGRADE_SWARMS ($CONF)"
 }
 
 run()    { exec env -i PATH="$PATH" LANG=C.UTF-8 HOME=/root "$SWARM_BIN" "$@"; }
@@ -325,6 +345,33 @@ case "$cmd" in
         done
         [ "$k" = 1 ] || [ -n "$expect" ] || refuse "scale: a step above 1 needs --expect <nodes>"
         run "${args[@]}" ;;
+    upgrade)
+        [ $# -ge 1 ] || refuse "usage: upgrade <swarm> --image xcesp:<tag> [--devices <list>|all] [--expect-version <v>] [--timeout <sec>] [--keep-going] [--json]"
+        upgrade_ok "$1"; sw="$1"; args=(upgrade "$1"); shift; img=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --json|--keep-going) args+=("$1"); shift ;;
+                --image)
+                    [ $# -ge 2 ] && [[ "$2" =~ ^(localhost/)?xcesp:[A-Za-z0-9._-]{1,64}$ ]] \
+                        || refuse "upgrade: --image needs xcesp:<tag>"
+                    img="$2"; args+=(--image "$2"); shift 2 ;;
+                --devices)
+                    [ $# -ge 2 ] && { [ "$2" = all ] || [[ "$2" =~ ^([0-9]{1,3}(-[0-9]{1,3})?|$sw-[0-9]{3})([ ,]([0-9]{1,3}(-[0-9]{1,3})?|$sw-[0-9]{3}))*$ ]]; } \
+                        || refuse "upgrade: --devices needs all or a list (1,5,7 / 3-6 / $sw-001)"
+                    args+=(--devices "$2"); shift 2 ;;
+                --expect-version)
+                    [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] \
+                        || refuse "upgrade: --expect-version needs X.Y.Z[-tag]"
+                    args+=(--expect-version "$2"); shift 2 ;;
+                --timeout)
+                    [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]{2,4}$ ]] && [ "$2" -ge 30 ] && [ "$2" -le 3600 ] \
+                        || refuse "upgrade: --timeout needs 30..3600"
+                    args+=(--timeout "$2"); shift 2 ;;
+                *) refuse "upgrade: option '$1' is not delegated" ;;
+            esac
+        done
+        [ -n "$img" ] || refuse "upgrade: --image is required"
+        run "${args[@]}" ;;
     sandbox)
         sb_enabled
         sub="${1:-}"; [ $# -gt 0 ] && shift
@@ -351,5 +398,5 @@ case "$cmd" in
     ""|help|-h|--help)
         sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
     *)
-        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, secrets-key, scale, sandbox)" ;;
+        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, secrets-key, scale, upgrade, sandbox)" ;;
 esac
