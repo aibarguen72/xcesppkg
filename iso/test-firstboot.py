@@ -104,6 +104,12 @@ def main():
     key = open(os.path.expanduser('~/.ssh/id_ed25519.pub')).read().strip()
     run(f"mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '{key}' >> ~/.ssh/authorized_keys"
         " && chmod 600 ~/.ssh/authorized_keys")
+    # An offline install (no NIC at install time) leaves the interface unconfigured
+    # until the first setup, which the test declines: bring the QEMU user NIC up by
+    # hand so the SBOM collection over ssh can reach the VM (1.1.1 GA lesson).
+    sudo('n=\\$(ls /sys/class/net | grep -v \'^lo$\' | head -1); '
+         'ip -4 addr show dev \\$n | grep -q inet || { ip link set \\$n up; '
+         'ip addr add 10.0.2.15/24 dev \\$n; ip route add default via 10.0.2.2; }')
 
     out = sudo('grep -aE \\"upgrade (done|failed)|install repository|security source|install.sh exit\\" '
                '/var/log/xcesp-install.log; ls /var/lib/xcesp/upgrade-pending /var/lib/xcesp/install-repo 2>&1')
