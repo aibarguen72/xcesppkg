@@ -1,5 +1,18 @@
 # Changelog - xcesppkg
 
+## 1.1.2
+
+- XCESP 1.1.2, first correction release of the 1.1 line. Bundles
+  xcespserver 1.1.2; every other component unchanged at 1.1.1 (xcespcli,
+  xcespproc, xcespwdog, xcespweb, xcespconfig, xcespschema, xcespmap,
+  xcesp-on-rtr, xcesp-on-pw, xcesp-on-xc, xcesppy, xcesp-l2tpv3d, shared
+  libraries; xcesptest 1.1.2).
+- Fix: `copy sw <url|file> backup-sw` refuses a signed tarball built for
+  another kind of host (the `x86_64` build on a Debian/ISO host, an x86 build
+  on arm64, ...) before backupsw is touched, instead of failing after
+  `software-install` + restart; same build choice as `copy sw latest`.
+  Manual: management/upgrade.md, "Signed releases".
+
 ## 1.1.1
 
 - XCESP 1.1.1 (GA), the first normal release of the 1.1 line: every component

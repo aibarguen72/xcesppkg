@@ -1,11 +1,11 @@
 {
-  "version": "1.1.1",
-  "x86_64": "xcespkg-1.1.1.tar.gz",
-  "debian-x86_64": "xcespkg-debian-1.1.1.tar.gz",
-  "arm64": "xcespkg-arm64-1.1.1.tgz",
+  "version": "1.1.2",
+  "x86_64": "xcespkg-1.1.2.tar.gz",
+  "debian-x86_64": "xcespkg-debian-1.1.2.tar.gz",
+  "arm64": "xcespkg-arm64-1.1.2.tgz",
   "sha256": {
-    "x86_64": "49c8ead803f9e4c641c63745ece65e4131bffc6145c130887ab4b053b6a6e684",
-    "debian-x86_64": "a5a592987b20a59f85d33b8812afcd6763569df7c1797509a040c01ac0ddeb87",
-    "arm64": "0e69693cda75591b36768a87bea588a3ae1410c52c4bcae8b806e8ed474c1a70"
+    "x86_64": "de33e0637575ed3400c989865f823c23f7b1ef5cbdd3074acc039df355327411",
+    "debian-x86_64": "ab08afade97798f6ff560810e13357503d65b3b76f740a33f4773d438842eddf",
+    "arm64": "7081682f3060c8b535ec7332ef3b10e9af9d6318015eedfd398b18991d6af838"
   }
 }
