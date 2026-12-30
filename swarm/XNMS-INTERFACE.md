@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.8.0, 2026-12-29)
+# XCESP ↔ xNMS interface agreement (version 4.9.0, 2026-12-30)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -146,6 +146,14 @@ swarms that name the same file share the key. Precedence: device seed
 key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
+
+**Changes in version 4.9.0** (xNMS phase 17, question 1; accepted by xNMS and
+owner-approved 2026-12-30): the node's SSH client identity under `-c` (§2.7):
+`show ssh identity` (roles 1-4) with a stable output format and `ssh-key generate`
+(roles 1-3), their output and exit codes with and without an identity, and where the
+identity survives (ISO and tarball nodes: `software-install` + `reboot`; swarm
+devices: not across `upgrade` or a recreate). No code change: both commands behave
+this way from 1.1.1.
 
 **Changes in version 4.8.0** (xNMS wish list K1 of 2026-12-29, owner-approved for the
 1.1.1 GA): software and OS-patch upgrades from xNMS in two steps, push then activate
@@ -720,7 +728,7 @@ the node reaches by SCP or SFTP. Every command below runs as
 `error: <reason>`), 2 usage or role, 3 no xcespserver.
 
 **Authentication to the file server.** Key authentication: the node's identity
-(`ssh-key generate`, then `ssh-key push scp://<user>@<server>` once, from a terminal,
+(`ssh-key generate`, §2.7, then `ssh-key push scp://<user>@<server>` once, from a terminal,
 with the server password) is in the server account's `authorized_keys`. Without a
 terminal `copy` asks nothing: no password prompt (*xcespcli 1.1.1 GA*; older
 releases: see the note at the end) and no host-key question (first contact accepted
@@ -779,6 +787,65 @@ come with a rebuilt image`, exit 1).
 password prompt on stderr and read stdin: run it with stdin closed (`</dev/null`, as
 above) and judge the result by `server/sw/backup/release`, not by the exit status
 (the prompt made it 1). `os-patch-install` refused for the role exited 1.
+
+### 2.7 The node's SSH client identity (4.9.0, *behaviour of xcesppkg 1.1.1; contract from the first xcesppkg 1.2.1-devN*)
+
+The identity is the key pair xcespserver uses for its outgoing `copy` and `ssh-key push`
+transfers (§2.6). Both commands run as `ssh xnms@node "<command>" </dev/null` with the
+exit codes of §2. Output goes to stdout, errors to stderr as `error: <reason>`.
+
+**`show ssh identity`** — roles 1-4, read only.
+
+With an identity, exit 0 and these lines, in this order:
+
+    path: /home/xcesp/.ssh/id_<type>.pub
+    fingerprint: <bits> SHA256:<fingerprint> xcespserver (<TYPE>)
+    public-key:
+    <type> <base64> xcespserver
+
+The line after `public-key:` is the public key in OpenSSH `authorized_keys` format:
+xNMS parses that line. Stable: the three labels `path:`, `fingerprint:` and
+`public-key:`, their order, and the key line. Not stable: the path, and the text of the
+`fingerprint:` line (it is what `ssh-keygen -lf` prints).
+
+Without an identity, exit 0 and exactly one line:
+
+    (no identity yet — run `ssh-key generate` to create one)
+
+Check it with the prefix `(no identity yet`. When several key types exist, the
+command shows the first of ed25519, rsa, ecdsa.
+
+**`ssh-key generate [type ed25519|rsa|ecdsa] [overwrite]`** — roles 1-3 (role 4:
+exit 2). Default type `ed25519`, no passphrase.
+
+| Situation | Output | Exit |
+|---|---|---|
+| no key of that type | `generated /home/xcesp/.ssh/id_<type>` (and a hint line) | 0 |
+| a key of that type exists, no `overwrite` | `error: /home/xcesp/.ssh/id_<type> already exists; rerun with overwrite to replace`; the key is unchanged | 1 |
+| a key of that type exists, `overwrite` | the old key is deleted and a new one made: `generated ...` | 0 |
+| unknown type or token | `error: ...` | 1 |
+
+A key of ANOTHER type does not block `generate`: `type rsa` while `id_ed25519` exists
+adds `id_rsa`, and `show ssh identity` still shows the ed25519 key. Safe pattern for
+xNMS (agreed): `show ssh identity` first; plain `ssh-key generate` (no `type`, no
+`overwrite`) only when it printed `(no identity yet`. `overwrite` replaces the key
+the file servers trust: never use it in automation.
+
+**Where the identity survives.**
+
+* ISO and tarball nodes: the identity and `known_hosts` live in `/home/xcesp/.ssh`,
+  which `copy sw`, `software-install` and `reboot` do not touch. They are kept across
+  the §2.6 upgrade. A reinstall from the ISO makes a new node with no identity.
+* Swarm devices and other containers: `/home/xcesp/.ssh` is inside the image, not in
+  the device's kept state (`cfg`, `lib`, `dsk`, `log`). A swarm `upgrade` (§3.4), a
+  `reset` to the container path or any recreate starts with no identity and an empty
+  `known_hosts`. Swarm devices do not take software pushes (they change release by
+  image), so this does not affect §2.6. The SSH host keys of a device are kept
+  (`/var/lib/xcesp/ssh`).
+
+**Releases.** The commands work as described under `-c` from 1.1.1. On 1.0.x the text
+is the same, but `-c` could exit 1 on harmless stderr lines; xNMS does not manage 1.0.x
+nodes (§0).
 
 ## 3. Resetting a device (request 2)
 
@@ -1638,6 +1705,11 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
     terminal, `os-patch-install` role exit 2, swarm `upgrade` + `UPGRADE_SWARMS`
     (§3.4), scale lock fix. *Ships in xcesppkg 1.1.1 (GA); the swarm part needs no
     new image (xcesp-swarm on the host; `xcesp-swarm install` for the delegate).*
+
+14. **Node SSH client identity (4.9.0, xNMS phase 17)**: `show ssh identity` and
+    `ssh-key generate` under `-c`, output, exit codes and persistence (§2.7). *No code
+    change: the commands behave this way from xcesppkg 1.1.1; the contract ships with
+    the first xcesppkg 1.2.1-devN.*
 
 ## 9. Decisions
 
