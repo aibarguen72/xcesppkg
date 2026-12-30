@@ -1,5 +1,19 @@
 # Changelog - xcesppkg
 
+## 1.2.1-dev1
+
+- First pre-release of the 1.2 line (NEXT). Bundles xcespserver 1.2.1-dev1,
+  xcespcli 1.1.1, xcespproc 1.1.1, xcespwdog 1.1.1, xcespweb 1.1.1.
+- xcespserver: `copy sw <url|file> backup-sw` refuses a signed tarball built for
+  another kind of host (Fedora build on a Debian/ISO node, ARM64 on x86) before the
+  backup slot is touched, exit 1 with the reason (1.2 plan §1.8, also on 1.1.x).
+- Manual: management/upgrade.md, "Signed releases", explains the refusal.
+- `swarm/XNMS-INTERFACE.md` 4.9.0: node SSH client identity under `-c`
+  (`show ssh identity`, `ssh-key generate`), output, exit codes and persistence
+  (§2.7, xNMS phase 17).
+- `iso/test-firstboot.py`: an offline install leaves the NIC unconfigured until the
+  first setup, so the test configures the QEMU user NIC before the SBOM over ssh.
+
 ## 1.1.1
 
 - XCESP 1.1.1 (GA), the first normal release of the 1.1 line: every component
