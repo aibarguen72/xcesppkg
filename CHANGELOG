@@ -1,7 +1,10 @@
 # Changelog - xcesppkg
 
-## unreleased (next)
+## 1.2.1-dev2
 
+- Bundles xcespserver 1.2.1-dev2 (`copy probe`, `server/sw/package`), xcespcli
+  1.2.1-dev1 (`copy probe`), xcespproc 1.1.1, xcespwdog 1.1.1; manual page for
+  `copy probe` and the `server/sw/package` status key.
 - XNMS-INTERFACE 4.10.0 (owner-approved 2026-12-31): readiness test copy tier 1
   (`copy log`, exit codes measured) and tier 2 `copy probe` (§2.8),
   `server/sw/package` (§2.2), host-fit refusal and host keys kept (§2.6), swarm
