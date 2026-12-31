@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.9.0, 2026-12-30)
+# XCESP ↔ xNMS interface agreement (version 4.10.0, 2026-12-31)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -146,6 +146,16 @@ swarms that name the same file share the key. Precedence: device seed
 key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
+
+**Changes in version 4.10.0** (xNMS phase 17 rest and wish list K2/K3,
+owner-approved 2026-12-31; ships in xcesppkg 1.2.1-dev2): the readiness test copy,
+tier 1 with `copy log` (works from 1.1.1, exit codes measured) and tier 2
+`copy probe <url>` with stable reasons (§2.8). Stable key `server/sw/package`
+(§2.2). `copy sw` refuses another host's build (§2.6). Host keys and `xnms` keys
+are kept across the §2.6 upgrade (§2.6). Swarm images: `images --json`, `image load
+<file> --sha256 <hex>` gated by the new `delegate.conf` key `IMAGE_LOAD_ROOT`,
+`image remove <tag>`, version labels in every image, the image tars and their
+SHA-256 in the signed `MANIFEST.json` (§3.5).
 
 **Changes in version 4.9.0** (xNMS phase 17, question 1; accepted by xNMS and
 owner-approved 2026-12-30): the node's SSH client identity under `-c` (§2.7):
@@ -569,6 +579,7 @@ without a running web interface, read `server/sw/main/release` and
 `server/web/enabled`.
 | `server/commit-timer/remaining-s` | seconds left, empty when no timer is pending (*exists*) |
 | `server/detected/arch` | `x86_64` \| `arm64` |
+| `server/sw/package` | the `MANIFEST.json` asset key of the package this host takes: `debian-x86_64` (Debian hosts: ISO nodes, containers, swarm devices) \| `x86_64` (Fedora/RHEL hosts) \| `arm64`. The file to push in §2.6 is `MANIFEST.json[<key>]`. Set at start, also on a development tree (it describes the host). *Key exists from xcespserver 1.1.3 / 1.2.1-dev2*; on older nodes use `xcespkg-debian-<v>.tar.gz` for ISO nodes (4.10.0) |
 | `server/sw/main/release` | the running platform version, bare: `1.1.1-dev1`, `1.1.1` (the version token of `/var/xcesp/mainsw/VERSION`). Empty when XCESP does not run from an installed package (development tree). *Key exists from xcespserver 1.1.1-dev2*; read it with the one-key form once step 5 ships. |
 | `server/sw/main/release-full` | the release, then the Debian OS patch level when one is installed, one space apart: `1.1.1 SEC-DEB13-02`; equal to `server/sw/main/release` when no level is installed. The owner's form for fields that carry one string (*xcespserver 1.1.1-dev18*) |
 | `server/sw/backup/release` | the release staged in the backup slot, bare like `server/sw/main/release`: set by `copy sw <src> backup-sw` when the copy succeeds, swapped with the main release by `software-install`. Empty when the slot is empty or XCESP does not run from an installed package. *Key exists from xcespserver 1.1.1-dev2 (xcesppkg 1.1.1-dev3); not on 1.0.x nodes.* Stable from 4.8.0 (§2.6) |
@@ -749,6 +760,18 @@ partial file and leaves the backup slot as it was. There is no time limit on the
 transfer and no progress key; on failure (no route, authentication, a bad signature,
 not enough space) exit 1 with the reason, and the backup slot is unchanged.
 
+**Wrong build for the host** (4.10.0; *xcesppkg 1.1.2 and 1.2.1-dev1 onward*). A signed
+tarball that is not the host's build is refused before the backup slot is touched,
+exit 1:
+
+    error: software not installed: <file> is the <key> build; this host needs <hostkey>
+
+`<key>` and `<hostkey>` are `MANIFEST.json` asset keys (`x86_64`, `debian-x86_64`,
+`arm64`); `<hostkey>` equals `server/sw/package` (§2.2). The text up to the first `:`
+after `software not installed` and the two keys are stable. Without a trusted manifest
+(`ALLOW_UNSIGNED_SOFTWARE`, lab only) the copy goes on with a warning line. Older nodes
+installed the wrong build and failed at start: push `MANIFEST.json[server/sw/package]`.
+
 **Step 2, activate (restarts the node):**
 
     ssh xnms@node "software-install force"     # swap main <-> backup, returns at once
@@ -766,6 +789,15 @@ upgrade worked when the node answers `-c` again and:
 * `server/config/saved` = `true` (the saved config is kept across the swap and the
   reboot; commit and `save` before step 2: an unsaved running config is lost by the
   reboot).
+
+**SSH host keys and the `xnms` key** (4.10.0). The node's SSH host keys
+(`/etc/ssh/ssh_host_*`, made when the OS is installed) are not touched by `copy sw`,
+`software-install` or `reboot`, nor by any XCESP release: xNMS may pin them (the
+`system onboard` fingerprints, §2.5) for the node's life. Only a reinstall from the ISO
+makes new ones. The `xnms` public key is written from the committed configuration at
+every start (`/etc/ssh/xcesp-authorized-keys/xnms`), so it is the same after the
+upgrade as long as the saved configuration is. Swarm devices: §3.4 (host keys kept in
+the device state).
 
 Rollback = step 2 again: the previous release is now in the backup slot. Run step 1
 again for a newer release. `copy sw latest backup-sw` downloads from the public
@@ -846,6 +878,55 @@ the file servers trust: never use it in automation.
 **Releases.** The commands work as described under `-c` from 1.1.1. On 1.0.x the text
 is the same, but `-c` could exit 1 on harmless stderr lines; xNMS does not manage 1.0.x
 nodes (§0).
+
+### 2.8 Readiness test copy: can the node read from the file server? (4.10.0)
+
+Before a push (§2.6), xNMS checks that the node reaches its file server with the
+node's identity (§2.7) and that the server's host key is the recorded one. Two forms;
+both read one small file (xNMS keeps e.g. `xcesp/.probe` in the release account) and
+run as `ssh xnms@node "<command>" </dev/null`, roles 1-3. The URL path is relative to
+the account's login directory (the chroot start directory): `sftp://xnmsrel@xnms/xcesp/.probe`
+reads `<login dir>/xcesp/.probe`. First contact records the server's host key in
+`/home/xcesp/.ssh/known_hosts` (TOFU, as every `copy`).
+
+**Tier 1, every node from 1.1.1** (measured on xcespserver 1.2.1-dev1, OpenSSH scp):
+
+    copy log sftp://<user>@<server>/<path>/.probe xnms-probe.txt
+    delete log xnms-probe.txt
+
+| Case | `copy log` exit | stderr (last line) |
+|---|---|---|
+| read ok | 0 (stdout ends `transfer complete: <path>`) | — |
+| file missing on the server | 1 | `error: transfer failed (exit 1)` |
+| key refused, host key changed, server unreachable or refused | 1 | `error: transfer failed (exit 255)` |
+
+Stable: the exit status and `transfer failed (exit <N>)`, with N 255 = SSH level and
+N 1 = the file. The tool's own lines before it (on stdout) are for people. A server
+that drops packets waits for the TCP timeout (about 75 s measured); xNMS bounds it with
+its own SSH timeout. Always run `delete log xnms-probe.txt` after a 0 (exit 0
+`deleted: xnms-probe.txt`; exit 1 when the file does not exist).
+
+**Tier 2, `copy probe <url>`** (*xcesppkg 1.2.1-dev2 onward*): the same read with the
+same identity, `known_hosts` and options, into a temporary file that is removed again
+(nothing is kept on the node), at most 15 s to connect.
+
+| Result | Exit | Output |
+|---|---|---|
+| read ok | 0 | stdout last line `probe ok` |
+| failed | 1 | stderr `error: probe failed: <reason> (<tool message>)` |
+| usage (no URL, not `scp://` / `sftp://`) | 2 | `usage: copy probe ...` |
+
+`<reason>`, stable: `auth-refused` (the server refused the node's key), `host-key-changed`
+(the server's host key differs from the recorded one), `unreachable` (connection
+refused, no route, unknown host name), `timeout` (no answer within 15 s), `not-found`
+(no such file), `no-access` (the file exists but cannot be read), `failed` (anything
+else), `cancelled` (the SSH session closed). The text in parentheses is the tool's
+last message, for people, not stable. All reasons were measured on the dev stack
+(2026-12-31). The first stdout line (`probing <scheme>://<host>`) is for people.
+Without a terminal nothing is asked (§2.6); a password in the URL works as for `copy`.
+Nodes without `copy probe` (up to 1.2.1-dev1 and 1.1.x) print a line starting
+`usage: copy {config|sw|` on stderr: recognise them by that text (or by
+`server/sw/main/release`) and use tier 1 there.
 
 ## 3. Resetting a device (request 2)
 
@@ -1222,6 +1303,71 @@ by changing image:
   operator step (root on the host); there is no image signature check yet.
 * **Twins** follow the version of the node they mirror (§6.1): upgrade a twin together
   with its field node, with the twin's device list.
+* **Loading the image** from xNMS: §3.5 (from 4.10.0).
+
+### 3.5 Swarm images: list, load, remove (4.10.0, *xcesp-swarm in xcesppkg 1.2.1-dev2, no new image needed*)
+
+Every command runs as `sudo -n /usr/local/sbin/xcesp-swarm-delegate <command>`. Image
+names are `xcesp:<tag>` (podman shows `localhost/xcesp:<tag>`; the commands accept and
+print the short form).
+
+**`images [--json]`**, read only, always delegated. With `--json`, one line per loaded
+`xcesp:<tag>` image, sorted by tag version:
+
+```json
+{"image":"xcesp:1.1.2","tag":"1.1.2","xcesp_version":"1.1.2","image_id":"6b6979fd1c96",
+ "size_bytes":520627834,"created":"2026-12-30T09:45:57Z",
+ "used_by":[{"swarm":"preprod","default":true,"devices":["preprod-001","preprod-002"]}]}
+```
+
+`xcesp_version`: the image's label `xcesp.version` (images built from xcesppkg
+1.2.1-dev2: `container/build.sh` and `docker/build.sh` also set
+`org.opencontainers.image.version` = the tag version, `.revision`, `.created`), else the
+version in `/var/xcesp/mainsw/VERSION` inside the image (older images; slower: a
+throw-away container is started once per image). `image_id`: the first 12 hex digits.
+`created`: when the image was built, UTC. `used_by`: every swarm on the host (not only
+delegated ones) whose pinned `IMAGE` is this image (`default` true) or that has devices
+running it; `[]` = unused. Exit 0; 3 = the container engine is not available. Without
+`--json` a table for people (not stable).
+
+**`image load <file> --sha256 <hex> [--json]`**, only when `delegate.conf` sets
+`IMAGE_LOAD_ROOT` (a directory xNMS writes the image tars to, e.g.
+`/var/lib/xnms/images`; empty or missing = refused). The flow for xNMS:
+
+1. Download `xcesp-<v>-x86_64.tar` (arm64 modem: `xcesp-modem-<v>-arm64.tar`) with the
+   release's `MANIFEST.json` and `MANIFEST.json.sig`; verify the signature with the
+   release public key; take the expected hash from `MANIFEST.json`:
+   `sha256["ctr-x86_64"]` (file name in `"ctr-x86_64"`), resp. `"ctr-modem-arm64"`.
+   No signed hash, no load (final releases from 1.2.1 GA are signed; 1.2.1-devN
+   pre-releases have unsigned manifests).
+2. Put the tar below `IMAGE_LOAD_ROOT` and call
+   `image load /var/lib/xnms/images/xcesp-<v>-x86_64.tar --sha256 <hex> --json`.
+
+The delegate accepts only an absolute path of a regular file (no symlink) below
+`IMAGE_LOAD_ROOT`, copies it into a root-owned staging directory, and loads the copy
+only when its SHA-256 is `<hex>` and the archive holds exactly one image tagged
+`xcesp:<tag>` that is an XCESP image. Result with `--json`, one line:
+
+```json
+{"result":"ok","action":"loaded","image":"xcesp:1.2.1","tag":"1.2.1","xcesp_version":"1.2.1","image_id":"0d2c4e1a9b7f"}
+```
+
+`action` = `loaded`, or `already-loaded` when that tag is already loaded with the same
+image id (nothing changes). **Exit status:** 0 ok; 1 refused by a check, nothing loaded
+(message on stderr `xcesp-swarm: image load: <reason>`): SHA-256 mismatch, not an image
+archive, more than one image or another name than `xcesp:<tag>`, the tag already loaded
+with ANOTHER image (`image remove <tag>` first), not an XCESP image; 2 refused by the
+delegate (not delegated, path not below `IMAGE_LOAD_ROOT`, not a regular file, usage);
+3 container engine not available. The delegate does not check the signature: xNMS does.
+xNMS may delete its tar after exit 0.
+
+**`image remove <tag> [--json]`**, same gate. Refused, exit 1, while `images` shows the
+image as used (a swarm's pinned `IMAGE` or any device); exit 1 also when the tag is not
+loaded. Result `{"result":"ok","action":"removed","image":"xcesp:<tag>",...}`, exit 0.
+
+**Stability rule** as §5: key names, values and exit codes change only with a new
+version of this contract; more keys may follow. `xcesp-swarm images`, `image load` and
+`image remove` work the same for the root operator.
 
 ## 4. Ports and topology (request 3)
 
@@ -1710,6 +1856,14 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
     `ssh-key generate` under `-c`, output, exit codes and persistence (§2.7). *No code
     change: the commands behave this way from xcesppkg 1.1.1; the contract ships with
     the first xcesppkg 1.2.1-devN.*
+
+15. **Phase 17 rest + K2/K3 (4.10.0)**: readiness test copy tier 1 (from 1.1.1) and
+    `copy probe` (§2.8), `server/sw/package` (§2.2), host-fit refusal and host keys
+    (§2.6), swarm `images`, `image load`, `image remove`, `IMAGE_LOAD_ROOT`, image
+    labels, image tars in the signed `MANIFEST.json` (§3.5). *Ships in xcesppkg
+    1.2.1-dev2; `server/sw/package` also in the next 1.1.z. The swarm part needs no new
+    image (xcesp-swarm on the host; `xcesp-swarm install` for the delegate); the labels
+    come with images built from 1.2.1-dev2.*
 
 ## 9. Decisions
 

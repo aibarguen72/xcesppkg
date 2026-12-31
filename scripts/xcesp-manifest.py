@@ -3,7 +3,10 @@
 
 Usage: xcesp-manifest.py VERSION KEY=TARBALL [KEY=TARBALL ...] > MANIFEST.json
 
-Keys: x86_64 (Fedora/RHEL build), debian-x86_64 (Debian build, #107), arm64.
+Keys: x86_64 (Fedora/RHEL build), debian-x86_64 (Debian build, #107), arm64,
+and since 1.2 the container image tars ctr-x86_64 (xcesp-<v>-x86_64.tar) and
+ctr-modem-arm64 (xcesp-modem-<v>-arm64.tar) for xNMS (XNMS-INTERFACE §3.5).
+xcespserver looks up only its host's key, so the extra keys are ignored there.
 A tarball that does not exist is skipped.  The format stays readable by the
 `copy sw latest` of every older xcespserver: an object with "version", one
 asset name per key, and "sha256" {key: hex}.  ikata-agents#105: the release

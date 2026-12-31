@@ -1,5 +1,26 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- XNMS-INTERFACE 4.10.0 (owner-approved 2026-12-31): readiness test copy tier 1
+  (`copy log`, exit codes measured) and tier 2 `copy probe` (§2.8),
+  `server/sw/package` (§2.2), host-fit refusal and host keys kept (§2.6), swarm
+  images (§3.5).
+- xcesp-swarm `images [--json]` (loaded `xcesp:<tag>` images, XCESP version from
+  the `xcesp.version` label or the image's VERSION file, id, size, created,
+  `used_by` swarms/devices), `image load <tar> --sha256 <hex> [--json]` (hash
+  check, exactly one `xcesp:<tag>` image from the archive's manifest.json,
+  same tag with another id refused, non-XCESP image removed again) and
+  `image remove <tag> [--json]` (refused while a swarm or device uses it).
+- xcesp-swarm-delegate: `images` always delegated; `image load` / `image remove`
+  only with the new `delegate.conf` key `IMAGE_LOAD_ROOT` (absolute regular file
+  below it, copied to a root-owned staging dir before the check); `install`
+  writes the key, empty, into a new delegate.conf.
+- `container/build.sh` and `docker/build.sh` label the images: `xcesp.version`,
+  `org.opencontainers.image.version`, `.revision`, `.created`.
+- `make manifest` adds the container image tars when present: `ctr-x86_64`
+  (`xcesp-<v>-x86_64.tar`) and `ctr-modem-arm64` (`docker/xcesp-modem-<v>-arm64.tar`).
+
 ## 1.2.1-dev1
 
 - First pre-release of the 1.2 line (NEXT). Bundles xcespserver 1.2.1-dev1,

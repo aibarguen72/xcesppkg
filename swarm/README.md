@@ -290,3 +290,11 @@ layout as `xcesp-ctr.sh`, see `../container/README.md`.
   image, `<state>/image`, across recreate / up / reset). Delegated to group
   `xnms` for the swarms in `UPGRADE_SWARMS` (`delegate.conf`).
   XNMS-INTERFACE.md §3.4.
+* Images (1.2.1-dev2): `xcesp-swarm images [--json]` lists the loaded
+  `xcesp:<tag>` images with their XCESP version and which swarms/devices use
+  them; `xcesp-swarm image load <tar> --sha256 <hex>` loads an image only when
+  the hash matches (take it from the signed release `MANIFEST.json`,
+  `ctr-x86_64`) and it is one `xcesp:<tag>` image; `image remove <tag>` is
+  refused while the image is in use. `images` is always delegated; load and
+  remove only with `IMAGE_LOAD_ROOT` set in `delegate.conf` (the tar must lie
+  below it). XNMS-INTERFACE.md §3.5.

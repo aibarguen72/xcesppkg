@@ -53,6 +53,13 @@
 #                                state kept (XNMS-INTERFACE §3.4); <list> =
 #                                "1,5,7", "3-6", "001 002"; all devices = the
 #                                image becomes the swarm's IMAGE
+#   images [--json]              loaded xcesp:<tag> images: XCESP version, id, size,
+#                                created, which swarms/devices use them (§3.5)
+#   image load <file> --sha256 <hex> [--json]
+#                                load an xcesp:<tag> image tar only when its SHA-256
+#                                matches; refuses any other image name (§3.5)
+#   image remove <tag> [--json]  remove xcesp:<tag>; refused while a swarm or a
+#                                device uses it (§3.5)
 #   reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]
 #                                back to the seed: stop, wipe cfg + config state,
 #                                seed, start, wait until up (XNMS-INTERFACE §3);
@@ -1372,6 +1379,131 @@ cmd_monitor() {
     done
 }
 
+# --- images (XNMS-INTERFACE §3.5, xNMS K2/K3) -------------------------------
+# XCESP version of an image: label xcesp.version (images from 1.2.1-dev2),
+# else /var/xcesp/mainsw/VERSION inside it (older images).
+image_xcesp_version() {
+    local v
+    v=$("$ENGINE" image inspect -f '{{index .Labels "xcesp.version"}}' "$1" 2>/dev/null || true)
+    [ -n "$v" ] && [ "$v" != "<no value>" ] || v=$(image_version "$1")
+    echo "$v"
+}
+# "<swarm> <default:0|1> <dev> <dev>.." per swarm that uses image $1 (xcesp:<tag>).
+image_users() {
+    local img="$1" f
+    for f in $(swarm_confs); do
+        ( load_conf "$(basename "$f" .conf)" >/dev/null 2>&1 || exit 0
+          local d devs="" def=0
+          [ "$(echo "$IMAGE" | sed 's|^localhost/||')" = "$img" ] && def=1
+          for d in $(existing_nodes); do
+              [ "$(node_image "$d")" = "$img" ] && devs="$devs $(hname "$d")"
+          done
+          [ "$def" = 1 ] || [ -n "$devs" ] && echo "$SWARM $def$devs" ) || true
+    done
+}
+# Loaded xcesp:<tag> image names (without localhost/), sorted by version.
+xcesp_images() {
+    "$ENGINE" images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null \
+        | sed 's|^localhost/||' | grep -E '^xcesp:[A-Za-z0-9._-]+$' | sort -u -t: -k2 -V || true
+}
+cmd_images() {
+    local json=0
+    case "${1:-}" in --json) json=1 ;; "") ;; *) die "usage: images [--json]" ;; esac
+    [ -n "$ENGINE" ] && "$ENGINE" info >/dev/null 2>&1 || { echo "xcesp-swarm: podman is not available" >&2; exit 3; }
+    local img id size created ver users line sw def devs
+    [ "$json" = 1 ] || printf '%-22s %-14s %-12s %8s  %-20s %s\n' IMAGE XCESP ID SIZE-MB CREATED USED-BY
+    for img in $(xcesp_images); do
+        read -r id size created < <("$ENGINE" image inspect -f '{{.Id}} {{.Size}} {{.Created.UTC.Format "2006-01-02T15:04:05Z"}}' "$img")
+        ver=$(image_xcesp_version "$img")
+        users=$(image_users "$img")
+        if [ "$json" = 1 ]; then
+            local ub="" first=1
+            while read -r sw def devs; do
+                [ -n "$sw" ] || continue
+                local dl="" x
+                for x in $devs; do dl="$dl${dl:+,}\"$x\""; done
+                ub="$ub${ub:+,}{\"swarm\":\"$sw\",\"default\":$([ "$def" = 1 ] && echo true || echo false),\"devices\":[$dl]}"
+            done <<< "$users"
+            printf '{"image":"%s","tag":"%s","xcesp_version":"%s","image_id":"%s","size_bytes":%s,"created":"%s","used_by":[%s]}\n' \
+                "$img" "${img#xcesp:}" "$ver" "${id:0:12}" "${size:-0}" "$created" "$ub"
+        else
+            local u=""
+            while read -r sw def devs; do
+                [ -n "$sw" ] || continue
+                u="$u${u:+; }$sw($(echo $devs | wc -w)$([ "$def" = 1 ] && echo ",default"))"
+            done <<< "$users"
+            printf '%-22s %-14s %-12s %8s  %-20s %s\n' "$img" "${ver:-?}" "${id:0:12}" "$(( ${size:-0} / 1048576 ))" "$created" "${u:--}"
+        fi
+    done
+}
+
+image_refuse() { echo "xcesp-swarm: image $IMG_SUB: $*" >&2; exit 1; }
+# Result line for image load/remove.
+image_result() {   # $1 = json flag, $2 = action, $3 = image, $4 = version, $5 = id, $6 = text
+    if [ "$1" = 1 ]; then
+        printf '{"result":"ok","action":"%s","image":"%s","tag":"%s","xcesp_version":"%s","image_id":"%s"}\n' \
+            "$2" "$3" "${3#xcesp:}" "$4" "$5"
+    else
+        echo "$6"
+    fi
+}
+cmd_image() {
+    IMG_SUB="${1:-}"; shift || true
+    [ -n "$ENGINE" ] && "$ENGINE" info >/dev/null 2>&1 || { echo "xcesp-swarm: podman is not available" >&2; exit 3; }
+    case "$IMG_SUB" in
+    load)
+        local file="" sum="" json=0
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --sha256) sum="${2:-}"; shift 2 || { echo "usage: image load <file> --sha256 <hex> [--json]" >&2; exit 2; } ;;
+                --json)   json=1; shift ;;
+                -*)       echo "xcesp-swarm: image load: unknown option $1" >&2; exit 2 ;;
+                *)        [ -z "$file" ] || { echo "xcesp-swarm: image load: one file only" >&2; exit 2; }; file="$1"; shift ;;
+            esac
+        done
+        [ -n "$file" ] && [[ "$sum" =~ ^[0-9a-fA-F]{64}$ ]] \
+            || { echo "usage: image load <file> --sha256 <64 hex> [--json]" >&2; exit 2; }
+        [ -f "$file" ] && [ ! -L "$file" ] || image_refuse "$file is not a regular file"
+        local got; got=$(sha256sum "$file" | cut -d' ' -f1)
+        [ "$got" = "${sum,,}" ] || image_refuse "sha256 mismatch: file is $got"
+        # Look inside before loading: exactly one image, tagged xcesp:<tag>.
+        local man tags id
+        man=$(tar -xOf "$file" manifest.json 2>/dev/null) || image_refuse "not an image archive (no manifest.json)"
+        tags=$(echo "$man" | grep -o '"RepoTags":\[[^]]*\]' | grep -o '"[^"]*"' | sed -n '2,$p' | tr -d '"' | sed 's|^localhost/||')
+        [ "$(echo "$man" | grep -o '"Config":' | wc -l)" = 1 ] || image_refuse "the archive holds more than one image"
+        [ "$(echo "$tags" | grep -c .)" = 1 ] && [[ "$tags" =~ ^xcesp:[A-Za-z0-9._-]+$ ]] \
+            || image_refuse "the archive is not one xcesp:<tag> image (tags: ${tags:-none})"
+        id=$(echo "$man" | grep -o '"Config":"[^"]*"' | grep -o '[0-9a-f]\{64\}' | head -1)
+        if "$ENGINE" image exists "$tags"; then
+            local cur; cur=$("$ENGINE" image inspect -f '{{.Id}}' "$tags")
+            [ "$cur" = "$id" ] || image_refuse "$tags is already loaded with another image (${cur:0:12}): image remove ${tags#xcesp:} first"
+            image_result "$json" already-loaded "$tags" "$(image_xcesp_version "$tags")" "${cur:0:12}" "$tags already loaded (${cur:0:12})"
+            return 0
+        fi
+        "$ENGINE" load -q -i "$file" >/dev/null || image_refuse "podman load failed"
+        local ver; ver=$(image_xcesp_version "$tags")
+        if [ -z "$ver" ]; then
+            "$ENGINE" rmi "$tags" >/dev/null 2>&1 || true
+            image_refuse "$tags is not an XCESP image (no xcesp.version label, no /var/xcesp/mainsw/VERSION): removed again"
+        fi
+        image_result "$json" loaded "$tags" "$ver" "${id:0:12}" "loaded $tags (XCESP $ver, ${id:0:12})"
+        ;;
+    remove)
+        local tag="${1:-}" json=0
+        [ "${2:-}" = --json ] && json=1
+        [[ "$tag" =~ ^[A-Za-z0-9._-]+$ ]] && [ $# -le 2 ] || { echo "usage: image remove <tag> [--json]" >&2; exit 2; }
+        local img="xcesp:$tag"
+        "$ENGINE" image exists "$img" || image_refuse "$img is not loaded"
+        local users; users=$(image_users "$img")
+        [ -z "$users" ] || image_refuse "$img is in use: $(echo "$users" | awk '{printf "%s%s(%d%s)", (NR>1?"; ":""), $1, NF-2, ($2==1?",default":"")}')"
+        local ver id; ver=$(image_xcesp_version "$img"); id=$("$ENGINE" image inspect -f '{{.Id}}' "$img")
+        "$ENGINE" rmi "$img" >/dev/null || image_refuse "podman rmi failed"
+        image_result "$json" removed "$img" "$ver" "${id:0:12}" "removed $img (XCESP $ver)"
+        ;;
+    *) echo "usage: image load <file> --sha256 <hex> [--json] | image remove <tag> [--json]" >&2; exit 2 ;;
+    esac
+}
+
 cmd_list() {
     need_engine
     local f s n run
@@ -1491,6 +1623,9 @@ SCALE_MIN_FREE_MB=2048
 # Upgrades (XNMS-INTERFACE §3.4): group xnms may move devices of these swarms
 # to another loaded image ("preprod twins").  Empty = none.
 UPGRADE_SWARMS=""
+# Image load/remove (XNMS-INTERFACE §3.5): image tars xNMS may load must lie
+# below this directory ("/var/lib/xnms/images").  Empty = refused.
+IMAGE_LOAD_ROOT=""
 EOF
         chmod 0644 "$ETC/delegate.conf"
     elif ! grep -q '^[[:space:]]*SCALE_SWARMS' "$ETC/delegate.conf"; then
@@ -1498,6 +1633,8 @@ EOF
     fi
     grep -q '^[[:space:]]*UPGRADE_SWARMS' "$ETC/delegate.conf" \
         || echo "  note: $ETC/delegate.conf has no UPGRADE_SWARMS key: upgrade is not delegated (XNMS-INTERFACE §3.4)"
+    grep -q '^[[:space:]]*IMAGE_LOAD_ROOT' "$ETC/delegate.conf" \
+        || echo "  note: $ETC/delegate.conf has no IMAGE_LOAD_ROOT key: image load/remove are not delegated (XNMS-INTERFACE §3.5)"
     echo "installed /usr/local/sbin/xcesp-swarm-delegate and /etc/sudoers.d/xcesp-swarm"
     echo "  delegated swarms: $(sed -n 's/^DELEGATE_SWARMS=//p' "$ETC/delegate.conf") ($ETC/delegate.conf)"
     getent group xnms >/dev/null || warn "group xnms does not exist yet (groupadd xnms; usermod -aG xnms <xnms user>)"
@@ -1591,6 +1728,8 @@ case "$cmd" in
     inventory) load_conf "${1:-}"; shift; f=csv; [ "${1:-}" = --format ] && f="$2"; inventory "$f" ;;
     show)      load_conf "${1:-}"; echo "swarm $SWARM (id $SWARM_ID), $ETC/$SWARM.conf"; cmd_show_short ;;
     list)      cmd_list ;;
+    images)    cmd_images "$@" ;;
+    image)     cmd_image "$@" ;;
     preflight) cmd_preflight "$@" ;;
     install)   cmd_install ;;
     restart)   load_conf "${1:-}"; need_engine

@@ -366,11 +366,17 @@ $(TARBALL): check-bins check-mgmt-impact install.sh services/xcesp.service \
 ARM64_TARBALL := xcespkg-arm64-$(PRJVERSION).tgz
 DEBIAN_TARBALL := xcespkg-debian-$(PRJVERSION).tar.gz
 
+# 1.2 (xNMS K3): the container image tars too, when present (container/build.sh
+# --save, docker/save.sh), so xNMS loads only a signed image (swarm §3.5).
+CTR_X86_TAR := xcesp-$(PRJVERSION)-x86_64.tar
+CTR_MODEM_TAR := docker/xcesp-modem-$(PRJVERSION)-arm64.tar
+
 manifest:
 	@python3 scripts/xcesp-manifest.py $(PRJVERSION) x86_64=$(TARBALL) \
-	    debian-x86_64=$(DEBIAN_TARBALL) arm64=$(ARM64_TARBALL) > MANIFEST.json.tmp
+	    debian-x86_64=$(DEBIAN_TARBALL) arm64=$(ARM64_TARBALL) \
+	    ctr-x86_64=$(CTR_X86_TAR) ctr-modem-arm64=$(CTR_MODEM_TAR) > MANIFEST.json.tmp
 	@mv MANIFEST.json.tmp MANIFEST.json; rm -f MANIFEST.json.sig
-	@echo "Manifest ready:  MANIFEST.json ($$(grep -c '"[a-z0-9_-]*": "[0-9a-f]\{64\}"' MANIFEST.json) tarballs)"
+	@echo "Manifest ready:  MANIFEST.json ($$(grep -c '"[a-z0-9_-]*": "[0-9a-f]\{64\}"' MANIFEST.json) files)"
 
 # ikata-agents#105: sign MANIFEST.json for the release.  The owner runs this
 # on the machine that holds the offline private key, after `make manifest`

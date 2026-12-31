@@ -27,7 +27,15 @@ trap 'rm -f "$CTR_DIR/$NAME"' EXIT
 # a cached upgrade layer from the original build would carry no new fixes.
 NOCACHE=(); [ -n "${XCESP_CTR_TAG:-}" ] && NOCACHE=(--no-cache)
 echo "==> building $TAG from $NAME ${NOCACHE[*]}"
-podman build --pull=always "${NOCACHE[@]}" --build-arg "XCESPPKG_TARBALL=$NAME" -t "$TAG" "$CTR_DIR"
+# 1.2 (xNMS K2): the image says what it is.  xcesp.version = the XCESP
+# version of the tarball inside (from its name), image.version = the image
+# tag version (adds -sN for a security rebuild).
+XCESP_VER=$(echo "$NAME" | sed -n 's/^xcespkg-debian-\(.*\)\.tar\.gz$/\1/p'); XCESP_VER=${XCESP_VER:-$VERSION}
+LABELS=(--label "xcesp.version=$XCESP_VER"
+        --label "org.opencontainers.image.version=$VERSION_TAG"
+        --label "org.opencontainers.image.revision=$(git -C "$PKG_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+        --label "org.opencontainers.image.created=$(date -u +%FT%TZ)")
+podman build --pull=always "${NOCACHE[@]}" "${LABELS[@]}" --build-arg "XCESPPKG_TARBALL=$NAME" -t "$TAG" "$CTR_DIR"
 podman images --filter "reference=$TAG"
 
 if [ "$SAVE" = 1 ]; then

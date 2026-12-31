@@ -38,7 +38,13 @@ TAG="xcesp-modem:${XCESP_CTR_TAG:-$VERSION}-arm64"
 # a cached upgrade layer from the original build would carry no new fixes.
 NOCACHE=(); [ -n "${XCESP_CTR_TAG:-}" ] && NOCACHE=(--no-cache)
 echo "==> building $TAG from $TARBALL_NAME ${NOCACHE[*]}"
+# 1.2 (xNMS K2): version labels, as in container/build.sh.
+XCESP_VER=$(echo "$TARBALL_NAME" | sed -n 's/^xcespkg-arm64-\(.*\)\.tgz$/\1/p'); XCESP_VER=${XCESP_VER:-$VERSION}
 podman build --pull=always "${NOCACHE[@]}" \
+    --label "xcesp.version=$XCESP_VER" \
+    --label "org.opencontainers.image.version=${XCESP_CTR_TAG:-$VERSION}" \
+    --label "org.opencontainers.image.revision=$(git -C "$PKG_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)" \
+    --label "org.opencontainers.image.created=$(date -u +%FT%TZ)" \
     --platform=linux/arm64 \
     --build-arg XCESPPKG_TARBALL="$TARBALL_NAME" \
     -t "$TAG" \

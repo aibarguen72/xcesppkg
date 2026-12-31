@@ -23,6 +23,9 @@
 #           [--expect-version <v>] [--timeout <sec>] [--keep-going] [--json]
 #                      move devices to another loaded image, one at a time,
 #                      state kept; only swarms in UPGRADE_SWARMS (§3.4)
+#   images [--json]                          loaded xcesp:<tag> images (read only, §3.5)
+#   image load <file> --sha256 <hex> [--json]  <file> below IMAGE_LOAD_ROOT (§3.5)
+#   image remove <tag> [--json]                refused while a swarm or device uses it
 #   sandbox create sbx-<name> --nodes N --image xcesp:<tag> --seed-dir <dir>
 #                  [--nets "<n1> <n2>.."] [--links "<a>:<if>-<b>:<if> .."]
 #   sandbox up|down|destroy sbx-<name>
@@ -48,6 +51,11 @@
 #                     (default 2048)
 # and `upgrade` (XNMS-INTERFACE §3.4) by:
 #   UPGRADE_SWARMS="preprod twins" swarms whose devices may change image; empty = none
+# and `image load` / `image remove` (XNMS-INTERFACE §3.5) by:
+#   IMAGE_LOAD_ROOT="/var/lib/xnms/images"  image tars must be below it; empty =
+#                     image load/remove refused (`images` is always allowed)
+#   The tar is copied into a root-owned staging dir ($ETC/image-stage) before its
+#   SHA-256 is checked and it is loaded, so it cannot change in between.
 # Seed files are read as the calling user (sudo's SUDO_USER), never as
 # root: only <dir>/default/{xcespserver.conf,ports} and
 # <dir>/sbx-<name>-NNN/{xcespserver.conf,ports}, regular files (no
@@ -94,8 +102,9 @@ SC_MAX=$(conf_get SCALE_MAX_NODES '^[0-9]{1,3}$')
 SC_STEP=$(conf_get SCALE_MAX_STEP '^[0-9]{1,3}$'); SC_STEP=${SC_STEP:-1}
 SC_FREE=$(conf_get SCALE_MIN_FREE_MB '^[0-9]{1,7}$'); SC_FREE=${SC_FREE:-2048}
 UP_SWARMS=$(conf_get UPGRADE_SWARMS '^[a-z0-9 -]*$')
-[ -n "${ALLOWED// /}" ] || [ -n "$SB_ROOT" ] || [ -n "${SC_SWARMS// /}" ] || [ -n "${UP_SWARMS// /}" ] \
-    || refuse "DELEGATE_SWARMS, SANDBOX_SEED_ROOT, SCALE_SWARMS and UPGRADE_SWARMS are empty in $CONF: nothing is delegated"
+IMG_ROOT=$(conf_get IMAGE_LOAD_ROOT '^/[A-Za-z0-9._/-]+$')
+[ -n "${ALLOWED// /}" ] || [ -n "$SB_ROOT" ] || [ -n "${SC_SWARMS// /}" ] || [ -n "${UP_SWARMS// /}" ] || [ -n "$IMG_ROOT" ] \
+    || refuse "DELEGATE_SWARMS, SANDBOX_SEED_ROOT, SCALE_SWARMS, UPGRADE_SWARMS and IMAGE_LOAD_ROOT are empty in $CONF: nothing is delegated"
 
 is_sandbox() { [[ "$1" =~ ^sbx-[a-z0-9-]{1,20}$ ]] && [[ "$1" != *- ]]; }
 swarm_ok() {
@@ -395,8 +404,45 @@ case "$cmd" in
                 echo "sandbox $1 destroyed" ;;
             *) refuse "usage: sandbox create|up|down|recreate|destroy ..." ;;
         esac ;;
+    images)
+        [ $# = 0 ] || { [ $# = 1 ] && [ "$1" = --json ]; } || refuse "usage: images [--json]"
+        run images "$@" ;;
+    image)
+        [ -n "$IMG_ROOT" ] || refuse "image load/remove: IMAGE_LOAD_ROOT is empty in $CONF"
+        sub="${1:-}"; shift || true
+        case "$sub" in
+            load)
+                file="" sum="" json=()
+                while [ $# -gt 0 ]; do
+                    case "$1" in
+                        --sha256) [[ "${2:-}" =~ ^[0-9a-fA-F]{64}$ ]] || refuse "--sha256 needs 64 hex digits"
+                                  sum="$2"; shift 2 ;;
+                        --json)   json=(--json); shift ;;
+                        -*)       refuse "image load: unknown option '$1'" ;;
+                        *)        [ -z "$file" ] || refuse "image load: one file only"; file="$1"; shift ;;
+                    esac
+                done
+                [ -n "$file" ] && [ -n "$sum" ] || refuse "usage: image load <file> --sha256 <hex> [--json]"
+                [[ "$file" =~ ^/[A-Za-z0-9._/-]+$ ]] || refuse "image load: <file> must be an absolute path (A-Z a-z 0-9 . _ / -)"
+                [ ! -L "$file" ] && [ -f "$file" ] || refuse "image load: $file is not a regular file"
+                real=$(realpath -e -- "$file") && root=$(realpath -e -- "$IMG_ROOT") \
+                    || refuse "image load: $file or IMAGE_LOAD_ROOT does not exist"
+                [[ "$real" == "$root"/* ]] || refuse "image load: $file is not below IMAGE_LOAD_ROOT ($IMG_ROOT)"
+                stage="$ETC/image-stage"
+                mkdir -p -m 0700 "$stage"; chown root:root "$stage"; chmod 0700 "$stage"
+                copy=$(mktemp "$stage/load-XXXXXX.tar")
+                trap 'rm -f -- "$copy"' EXIT
+                cp -- "$real" "$copy" || refuse "image load: cannot copy $file"
+                rc=0; run_nx image load "$copy" --sha256 "$sum" "${json[@]}" || rc=$?
+                exit "$rc" ;;
+            remove)
+                [ $# -ge 1 ] && [ $# -le 2 ] && [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] \
+                    && { [ $# = 1 ] || [ "$2" = --json ]; } || refuse "usage: image remove <tag> [--json]"
+                run image remove "$@" ;;
+            *) refuse "usage: image load <file> --sha256 <hex> [--json] | image remove <tag> [--json]" ;;
+        esac ;;
     ""|help|-h|--help)
         sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
     *)
-        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, secrets-key, scale, upgrade, sandbox)" ;;
+        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, secrets-key, scale, upgrade, images, image, sandbox)" ;;
 esac
