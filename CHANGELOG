@@ -18,6 +18,10 @@
   writes the key, empty, into a new delegate.conf.
 - `container/build.sh` and `docker/build.sh` label the images: `xcesp.version`,
   `org.opencontainers.image.version`, `.revision`, `.created`.
+- xcesp-swarm `upgrade --json` (xNMS K4): progress lines while it runs, one
+  `{"event":"start",...}` and one `{"event":"device",...}` per device (index,
+  total, result, seconds), then the result line with `"event":"result"`; the
+  text output shows `[i/total]`.
 - `make manifest` adds the container image tars when present: `ctr-x86_64`
   (`xcesp-<v>-x86_64.tar`) and `ctr-modem-arm64` (`docker/xcesp-modem-<v>-arm64.tar`).
 

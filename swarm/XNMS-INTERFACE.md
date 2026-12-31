@@ -155,7 +155,9 @@ tier 1 with `copy log` (works from 1.1.1, exit codes measured) and tier 2
 are kept across the §2.6 upgrade (§2.6). Swarm images: `images --json`, `image load
 <file> --sha256 <hex>` gated by the new `delegate.conf` key `IMAGE_LOAD_ROOT`,
 `image remove <tag>`, version labels in every image, the image tars and their
-SHA-256 in the signed `MANIFEST.json` (§3.5).
+SHA-256 in the signed `MANIFEST.json` (§3.5). Swarm `upgrade --json` reports
+progress, one `start` and one `device` line per device, before the result line,
+which gains `"event":"result"` (§3.4, wish list K4).
 
 **Changes in version 4.9.0** (xNMS phase 17, question 1; accepted by xNMS and
 owner-approved 2026-12-30): the node's SSH client identity under `-c` (§2.7):
@@ -1286,12 +1288,29 @@ by changing image:
   `--expect-version` differs from the image's version, a device outside 1..`NODES`,
   another `scale` or `upgrade` of the swarm running (waits up to 120 s first), a
   swarm not in `UPGRADE_SWARMS`, an option that is not delegated.
-* **Result.** With `--json`, one line on stdout:
+* **Progress** (4.10.0, wish list K4; *xcesp-swarm in xcesppkg 1.2.1-dev2*). With
+  `--json`, stdout carries one JSON line per event while the call runs, each written
+  in one piece as it happens (the delegate passes them through unbuffered):
 
   ```json
-  {"swarm":"preprod","image":"xcesp:1.1.1","xcesp_version":"1.1.1","result":"done","pinned":true,
+  {"event":"start","swarm":"preprod","device":"preprod-007","from":"xcesp:1.1.1","image":"xcesp:1.1.2","index":7,"total":52}
+  {"event":"device","swarm":"preprod","device":"preprod-007","from":"xcesp:1.1.1","image":"xcesp:1.1.2","xcesp_version":"1.1.2","result":"up","seconds":83.4,"index":7,"total":52}
+  ```
+
+  `start` when a device begins, `device` when it is done (`result` as in the result
+  line below; a `skipped` device gets only a `device` line, with `seconds` 0). `index`
+  counts 1..`total` over the listed devices, in the order they are moved. Order: for
+  each device `start` then `device`, then the result line last. A refused call (exit 2)
+  prints no progress lines. xcesp-swarm 4.8.0-4.9.0 (xcesppkg up to 1.2.1-dev1) print
+  only the result line.
+* **Result.** With `--json`, the last line on stdout:
+
+  ```json
+  {"event":"result","swarm":"preprod","image":"xcesp:1.1.1","xcesp_version":"1.1.1","result":"done","pinned":true,
    "devices":[{"device":"preprod-001","from":"xcesp:1.1.1-dev25","result":"up","seconds":16.9}]}
   ```
+
+  `"event":"result"` from 4.10.0 (a reader that takes the last line keeps working).
 
   `result` = `done` | `failed`; per device `result` = `up` | `timeout` | `failed` |
   `skipped`, `from` = the image it ran before. Additive fields may follow (§5
@@ -1860,7 +1879,8 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
 15. **Phase 17 rest + K2/K3 (4.10.0)**: readiness test copy tier 1 (from 1.1.1) and
     `copy probe` (§2.8), `server/sw/package` (§2.2), host-fit refusal and host keys
     (§2.6), swarm `images`, `image load`, `image remove`, `IMAGE_LOAD_ROOT`, image
-    labels, image tars in the signed `MANIFEST.json` (§3.5). *Ships in xcesppkg
+    labels, image tars in the signed `MANIFEST.json` (§3.5), `upgrade --json`
+    progress lines (§3.4, K4). *Ships in xcesppkg
     1.2.1-dev2; `server/sw/package` also in the next 1.1.z. The swarm part needs no new
     image (xcesp-swarm on the host; `xcesp-swarm install` for the delegate); the labels
     come with images built from 1.2.1-dev2.*

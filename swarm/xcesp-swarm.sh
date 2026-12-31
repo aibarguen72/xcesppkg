@@ -1073,12 +1073,22 @@ cmd_upgrade() {
     done
     ensure_networks
 
-    local rows=() failed=0 stop=0 i from res secs t0 st
+    # K4 (XNMS-INTERFACE §3.4, 4.10.0): with --json, progress lines while it
+    # runs: {"event":"start",..} before and {"event":"device",..} after each
+    # device, then the result line ("event":"result").  printf writes each
+    # line in one write(2), so a reader sees it at once.
+    local rows=() failed=0 stop=0 i from res secs t0 st idx=0 total=${#list[@]}
     for i in "${list[@]}"; do
+        idx=$((idx + 1))
         from=$(node_image "$i")
         if [ "$stop" = 1 ]; then
-            rows+=("$i|$from|skipped|0"); continue
+            rows+=("$i|$from|skipped|0")
+            [ "$json" = 1 ] && printf '{"event":"device","swarm":"%s","device":"%s","from":"%s","image":"%s","xcesp_version":"%s","result":"skipped","seconds":0,"index":%d,"total":%d}\n' \
+                "$SWARM" "$(hname "$i")" "$from" "$img" "$ver" "$idx" "$total"
+            continue
         fi
+        [ "$json" = 1 ] && printf '{"event":"start","swarm":"%s","device":"%s","from":"%s","image":"%s","index":%d,"total":%d}\n' \
+            "$SWARM" "$(hname "$i")" "$from" "$img" "$idx" "$total"
         t0=$(date +%s%N); res=up
         st="$STATE_DIR/$(hname "$i")"
         mkdir -p "$st"
@@ -1093,7 +1103,12 @@ cmd_upgrade() {
         fi
         secs=$(awk -v a="$t0" -v b="$(date +%s%N)" 'BEGIN { printf "%.1f", (b - a) / 1e9 }')
         rows+=("$i|$from|$res|$secs")
-        [ "$json" = 1 ] || echo "$(hname "$i"): $from -> $img: $res after ${secs} s"
+        if [ "$json" = 1 ]; then
+            printf '{"event":"device","swarm":"%s","device":"%s","from":"%s","image":"%s","xcesp_version":"%s","result":"%s","seconds":%s,"index":%d,"total":%d}\n' \
+                "$SWARM" "$(hname "$i")" "$from" "$img" "$ver" "$res" "$secs" "$idx" "$total"
+        else
+            echo "[$idx/$total] $(hname "$i"): $from -> $img: $res after ${secs} s"
+        fi
         if [ "$res" != up ]; then
             failed=$((failed + 1)); [ "$keep" = 1 ] || stop=1
         fi
@@ -1120,7 +1135,7 @@ cmd_upgrade() {
             IFS='|' read -r i from res secs <<< "$r"
             out+="${out:+,}{\"device\":\"$(hname "$i")\",\"from\":\"$from\",\"result\":\"$res\",\"seconds\":$secs}"
         done
-        printf '{"swarm":"%s","image":"%s","xcesp_version":"%s","result":"%s","pinned":%s,"devices":[%s]}\n' \
+        printf '{"event":"result","swarm":"%s","image":"%s","xcesp_version":"%s","result":"%s","pinned":%s,"devices":[%s]}\n' \
             "$SWARM" "$img" "$ver" "$result" "$pinned" "$out"
     else
         echo "upgrade of $SWARM to $img (XCESP $ver): $result$( [ "$pinned" = true ] && echo ", now the swarm's image")"
