@@ -1,5 +1,17 @@
 # Changelog - xcesppkg
 
+## 1.1.3
+
+- XCESP 1.1.3, correction release of the 1.1 line. Bundles xcespserver
+  1.1.3; every other component unchanged at 1.1.1 (xcespcli, xcespproc,
+  xcespwdog, xcespweb, xcespconfig, xcespschema, xcespmap, xcesp-on-rtr,
+  xcesp-on-pw, xcesp-on-xc, xcesppy, xcesp-l2tpv3d, shared libraries;
+  xcesptest 1.1.3).
+- New stable status key `server/sw/package`: the build of the release this
+  node takes (`debian-x86_64`, `x86_64` or `arm64`, its key in
+  MANIFEST.json), for xNMS and scripts (`show status server
+  server/sw/package`). Manual: cli/scripting.md, "Reading one status key".
+
 ## 1.1.2
 
 - XCESP 1.1.2, first correction release of the 1.1 line. Bundles
