@@ -1,5 +1,17 @@
 # Changelog - xcesppkg
 
+## unreleased (next)
+
+- (from master, 1.1.x) swarm/xcesp-swarm.sh: containers are started, created and restarted with
+  stdio detached from the caller (new `engine_detached`: stdin from
+  /dev/null, stdout to /dev/null, podman's stderr to a temporary file that is
+  printed only when podman fails, lock fds 8/9 closed), in `start_node`,
+  `restart_node` and `reset_hard`. xNMS phase 18: as root on XNMS1, `ssh host
+  'xcesp-swarm scale <s> +1 --wait --json'` printed its result but the ssh
+  session never closed, because a process the growth started kept the
+  caller's stderr open. Affects scale +k, up, recreate, upgrade, reset and
+  restart through the delegate.
+
 ## 1.2.1-dev2
 
 - Bundles xcespserver 1.2.1-dev2 (`copy probe`, `server/sw/package`), xcespcli
