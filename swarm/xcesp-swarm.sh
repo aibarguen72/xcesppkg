@@ -255,6 +255,22 @@ node_arg() {
 
 ctr_exists() { "$ENGINE" container exists "$1" 2>/dev/null; }
 
+# podman run/start/restart with stdio detached from the caller: the
+# container's conmon outlives us and inherits stdin/stderr (and fds 8/9, the
+# scale/upgrade and reset locks) unless they are closed or redirected here.
+# With a captured pipe (ssh, xNMS) an inherited stderr kept the caller
+# waiting for EOF after the result (xNMS phase 18).  podman's messages go to
+# a temporary file and are printed only when it fails.
+engine_detached() {
+    local err rc
+    err=$(mktemp "${TMPDIR:-/tmp}/xcesp-swarm.XXXXXX") || return 1
+    "$ENGINE" "$@" </dev/null >/dev/null 2>"$err" 8>&- 9>&-
+    rc=$?
+    [ "$rc" = 0 ] || cat "$err" >&2
+    rm -f "$err"
+    return "$rc"
+}
+
 # Devices that exist as containers (numbers), sorted.
 existing_nodes() {
     "$ENGINE" ps -a --filter "label=xcesp.swarm=$SWARM" --format '{{.Names}}' 2>/dev/null \
@@ -456,10 +472,9 @@ set_license_enforce() {
 start_node() {
     local i="$1" c st
     c=$(cname "$i")
-    # fds 8/9 = the scale/upgrade and reset locks: closed for podman, else
-    # the container's conmon inherits them and holds the lock for its life.
+    # engine_detached: conmon must not inherit our stdio or the lock fds 8/9.
     if ctr_exists "$c"; then
-        "$ENGINE" start "$c" >/dev/null 8>&- 9>&-
+        engine_detached start "$c"
         return
     fi
     st="$STATE_DIR/$(hname "$i")"
@@ -481,7 +496,7 @@ start_node() {
     args+=(-v "$st/cfg:/var/xcesp/cfg:Z" -v "$st/lib:/var/lib/xcesp:Z"
            -v "$st/dsk:/var/xcesp/dsk:Z" -v "$st/log:/var/xcesp/log:Z"
            -v /lib/modules:/lib/modules:ro "$(device_image "$i")")
-    "$ENGINE" "${args[@]}" >/dev/null 8>&- 9>&-
+    engine_detached "${args[@]}"
 }
 
 # Image a device is created from: its own image after `upgrade --devices`
@@ -505,7 +520,7 @@ remove_node() {
     fi
     warn "$(hname "$1"): removed; podman reported: $(echo "$err" | tail -1)"
 }
-restart_node(){ "$ENGINE" restart -t 40 "$(cname "$1")" >/dev/null; }
+restart_node(){ engine_detached restart -t 40 "$(cname "$1")"; }
 
 # Each file is written to a temporary file in the same directory and renamed
 # over the old one, so a reader (xNMS) never sees a partly written file.
@@ -749,8 +764,8 @@ reset_hard() {
     set_license_enforce "$st/cfg"
     echo "$(ts) xcesp-swarm reset: state wiped and seeded$( [ -n "$SEED_DIR" ] && echo " from $SEED_DIR")" \
         | as_ns tee -a "$st/log/xcesp-swarm-reset.log" >/dev/null
-    # 9>&-: conmon outlives us and must not hold the reset lock.
-    "$ENGINE" start "$c" >/dev/null 9>&-
+    # conmon outlives us: no reset lock, no caller stdio (engine_detached).
+    engine_detached start "$c"
 }
 
 # In-device path (contract §3, §6.2): the seed's xcespserver.conf (or the
