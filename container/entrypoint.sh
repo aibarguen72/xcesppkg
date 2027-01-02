@@ -92,6 +92,12 @@ if [ -s "$SEEDKEY" ]; then
                         || log "secrets key: fleet key from the seed"
 fi
 
+# 4.11.0 licence store (XNMS-INTERFACE §6.3): xcesp-swarm drops swarm.in /
+# twin.in / codes here; xcespserver (user xcesp) seals the inputs and
+# deletes them, so the directory and its files belong to xcesp.
+install -d -m 0770 -o "$XUSER" -g "$XGROUP" /var/lib/xcesp/license
+chown -R "$XUSER:$XGROUP" /var/lib/xcesp/license
+
 mkdir -p /var/xcesp/dsk /var/xcesp/log
 chown -R "$XUSER:$XGROUP" /var/xcesp/dsk /var/xcesp/log
 chown root:"$XGROUP" /var/xcesp/cfg /var/lib/xcesp

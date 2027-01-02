@@ -2,6 +2,11 @@
 
 ## unreleased (master)
 
+- container/entrypoint.sh: creates `/var/lib/xcesp/license` owned by xcesp,
+  the licence store of a swarm device (XNMS-INTERFACE 4.11.0 §6.3; xcesp-swarm
+  on the host drops `swarm.in` / `twin.in` / `codes` there and xcespserver
+  seals them). Ported from next (d48a890) for 1.1.4 (owner); the swarm tool
+  changes stay on next.
 - swarm/xcesp-swarm.sh: containers are started, created and restarted with
   stdio detached from the caller (new `engine_detached`: stdin from
   /dev/null, stdout to /dev/null, podman's stderr to a temporary file that is
