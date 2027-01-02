@@ -26,6 +26,14 @@
 #   images [--json]                          loaded xcesp:<tag> images (read only, §3.5)
 #   image load <file> --sha256 <hex> [--json]  <file> below IMAGE_LOAD_ROOT (§3.5)
 #   image remove <tag> [--json]                refused while a swarm or device uses it
+#   license-id <swarm> [--json]              the swarm's licence key (§6.3)
+#   license-id <swarm> --export [--json]     the identity, for xNMS's encrypted backup
+#   license-id <swarm> --import <file> [--force] [--json]   <file> below LICENSE_ROOT
+#   license-codes <swarm> --set <file> | --add <code> | --remove <code> | --list [--json]
+#   license-enforce <swarm> true|false [--timeout <sec>] [--json]
+#                      license-* only for DELEGATE_SWARMS (not sandboxes); files
+#                      below LICENSE_ROOT, copied to $ETC/license-stage first
+#   reset ... --license-from <file> | --license-clear   twin licence, <file> below LICENSE_ROOT
 #   sandbox create sbx-<name> --nodes N --image xcesp:<tag> --seed-dir <dir>
 #                  [--nets "<n1> <n2>.."] [--links "<a>:<if>-<b>:<if> .."]
 #   sandbox up|down|destroy sbx-<name>
@@ -56,6 +64,10 @@
 #                     image load/remove refused (`images` is always allowed)
 #   The tar is copied into a root-owned staging dir ($ETC/image-stage) before its
 #   SHA-256 is checked and it is loaded, so it cannot change in between.
+# and the licence files (XNMS-INTERFACE §6.3, 4.11.0) by:
+#   LICENSE_ROOT="/var/lib/xnms/licenses"  files for license-id --import,
+#                     license-codes --set and reset --license-from must be below
+#                     it (regular files, at most 64 KiB); empty = those refused
 # Seed files are read as the calling user (sudo's SUDO_USER), never as
 # root: only <dir>/default/{xcespserver.conf,ports} and
 # <dir>/sbx-<name>-NNN/{xcespserver.conf,ports}, regular files (no
@@ -103,6 +115,7 @@ SC_STEP=$(conf_get SCALE_MAX_STEP '^[0-9]{1,3}$'); SC_STEP=${SC_STEP:-1}
 SC_FREE=$(conf_get SCALE_MIN_FREE_MB '^[0-9]{1,7}$'); SC_FREE=${SC_FREE:-2048}
 UP_SWARMS=$(conf_get UPGRADE_SWARMS '^[a-z0-9 -]*$')
 IMG_ROOT=$(conf_get IMAGE_LOAD_ROOT '^/[A-Za-z0-9._/-]+$')
+LIC_ROOT=$(conf_get LICENSE_ROOT '^/[A-Za-z0-9._/-]+$')
 [ -n "${ALLOWED// /}" ] || [ -n "$SB_ROOT" ] || [ -n "${SC_SWARMS// /}" ] || [ -n "${UP_SWARMS// /}" ] || [ -n "$IMG_ROOT" ] \
     || refuse "DELEGATE_SWARMS, SANDBOX_SEED_ROOT, SCALE_SWARMS, UPGRADE_SWARMS and IMAGE_LOAD_ROOT are empty in $CONF: nothing is delegated"
 
@@ -146,6 +159,30 @@ upgrade_ok() {
         fi
     done
     refuse "upgrade: swarm '$s' is not in UPGRADE_SWARMS ($CONF)"
+}
+
+# license-*: DELEGATE_SWARMS only (sandboxes are not licensed).
+lic_swarm_ok() {
+    local s="$1" a
+    [[ "$s" =~ ^[a-z][a-z0-9-]{0,23}$ ]] || refuse "bad swarm name '$s'"
+    ! is_sandbox "$s" || refuse "licensing: sandboxes are not licensed"
+    for a in $ALLOWED; do [ "$a" = "$s" ] && return 0; done
+    refuse "swarm '$s' is not delegated ($CONF)"
+}
+# A licence file below LICENSE_ROOT -> a root-owned copy (path on stdout).
+lic_stage() {
+    local file="$1" real root copy stage="$ETC/license-stage"
+    [ -n "$LIC_ROOT" ] || refuse "licence files: LICENSE_ROOT is empty in $CONF"
+    [[ "$file" =~ ^/[A-Za-z0-9._/-]+$ ]] || refuse "licence file must be an absolute path (A-Z a-z 0-9 . _ / -)"
+    [ ! -L "$file" ] && [ -f "$file" ] || refuse "$file is not a regular file"
+    real=$(realpath -e -- "$file") && root=$(realpath -e -- "$LIC_ROOT") \
+        || refuse "$file or LICENSE_ROOT does not exist"
+    [[ "$real" == "$root"/* ]] || refuse "$file is not below LICENSE_ROOT ($LIC_ROOT)"
+    [ "$(stat -c %s -- "$real")" -le 65536 ] || refuse "$file is larger than 64 KiB"
+    mkdir -p -m 0700 "$stage"; chown root:root "$stage"; chmod 0700 "$stage"
+    copy=$(mktemp "$stage/lic-XXXXXX")
+    cp -- "$real" "$copy" || { rm -f -- "$copy"; refuse "cannot copy $file"; }
+    echo "$copy"
 }
 
 run()    { exec env -i PATH="$PATH" LANG=C.UTF-8 HOME=/root "$SWARM_BIN" "$@"; }
@@ -313,7 +350,58 @@ case "$cmd" in
                     [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]{2,4}$ ]] && [ "$2" -le 3600 ] \
                         || refuse "reset: --timeout needs 10..3600"
                     args+=(--timeout "$2"); shift 2 ;;
+                --license-from)
+                    [ $# -ge 2 ] || refuse "reset: --license-from needs a file"
+                    ! is_sandbox "${args[1]}" || refuse "reset: sandboxes are not licensed"
+                    licopy=$(lic_stage "$2"); args+=(--license-from "$licopy"); shift 2 ;;
+                --license-clear) args+=(--license-clear); shift ;;
                 *) refuse "reset: option '$1' is not delegated" ;;
+            esac
+        done
+        if [ -n "${licopy:-}" ]; then
+            rc=0; run_nx "${args[@]}" || rc=$?; rm -f -- "$licopy"; exit "$rc"
+        fi
+        run "${args[@]}" ;;
+    license-id)
+        [ $# -ge 1 ] || refuse "usage: license-id <swarm> [--export | --import <file> [--force]] [--json]"
+        lic_swarm_ok "$1"; args=(license-id "$1"); shift; licopy=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --json|--export|--force) args+=("$1"); shift ;;
+                --import) [ $# -ge 2 ] || refuse "license-id: --import needs a file"
+                          licopy=$(lic_stage "$2"); args+=(--import "$licopy"); shift 2 ;;
+                *) refuse "license-id: option '$1' is not delegated" ;;
+            esac
+        done
+        rc=0; run_nx "${args[@]}" || rc=$?; [ -z "$licopy" ] || rm -f -- "$licopy"; exit "$rc" ;;
+    license-codes)
+        [ $# -ge 2 ] || refuse "usage: license-codes <swarm> --set <file> | --add <code> | --remove <code> | --list [--json]"
+        lic_swarm_ok "$1"; args=(license-codes "$1"); shift; licopy=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --json|--list) args+=("$1"); shift ;;
+                --add|--remove)
+                    [ $# -ge 2 ] && [[ "$2" =~ ^[0-9A-Fa-f]{40}$ ]] || refuse "license-codes: $1 needs a code (40 hex digits)"
+                    args+=("$1" "$2"); shift 2 ;;
+                --set) [ $# -ge 2 ] || refuse "license-codes: --set needs a file"
+                       licopy=$(lic_stage "$2"); args+=(--set "$licopy"); shift 2 ;;
+                *) refuse "license-codes: option '$1' is not delegated" ;;
+            esac
+        done
+        rc=0; run_nx "${args[@]}" || rc=$?; [ -z "$licopy" ] || rm -f -- "$licopy"; exit "$rc" ;;
+    license-enforce)
+        [ $# -ge 2 ] || refuse "usage: license-enforce <swarm> true|false [--timeout <sec>] [--json]"
+        lic_swarm_ok "$1"
+        [[ "$2" =~ ^(true|false)$ ]] || refuse "license-enforce: true or false"
+        args=(license-enforce "$1" "$2"); shift 2
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --json) args+=(--json); shift ;;
+                --timeout)
+                    [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]{2,4}$ ]] && [ "$2" -ge 30 ] && [ "$2" -le 3600 ] \
+                        || refuse "license-enforce: --timeout needs 30..3600"
+                    args+=(--timeout "$2"); shift 2 ;;
+                *) refuse "license-enforce: option '$1' is not delegated" ;;
             esac
         done
         run "${args[@]}" ;;
@@ -400,7 +488,7 @@ case "$cmd" in
                 [ $# = 1 ] || refuse "usage: sandbox destroy sbx-<name>"
                 sb_name "$1"; sb_exists "$1"
                 run_nx destroy "$1" --purge --yes
-                rm -f -- "$ETC/$1.conf"; rm -rf -- "${SB_STAGE:?}/$1"
+                rm -f -- "$ETC/$1.conf" "$ETC/$1.license-id" "$ETC/$1.license-codes"; rm -rf -- "${SB_STAGE:?}/$1"
                 echo "sandbox $1 destroyed" ;;
             *) refuse "usage: sandbox create|up|down|recreate|destroy ..." ;;
         esac ;;
@@ -444,5 +532,5 @@ case "$cmd" in
     ""|help|-h|--help)
         sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
     *)
-        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, secrets-key, scale, upgrade, images, image, sandbox)" ;;
+        refuse "'$cmd' is not delegated (status, health, inventory, list, show, reset, restart, secrets-key, scale, upgrade, images, image, license-id, license-codes, license-enforce, sandbox)" ;;
 esac

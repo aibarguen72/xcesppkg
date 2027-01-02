@@ -64,7 +64,9 @@
 #                                back to the seed: stop, wipe cfg + config state,
 #                                seed, start, wait until up (XNMS-INTERFACE §3);
 #                                --soft: replace the running config in place
-#                                (xcespcli --replace-config), no restart
+#                                (xcespcli --replace-config), no restart;
+#                                --license-from <file>: twin licence (the field
+#                                node's {"key":..,"codes":[..]}), --license-clear
 #   cli <swarm> <dev> [args]     xcespcli on a device (<dev> = 7, 007 or lab-007)
 #   shell <swarm> <dev>          shell on a device
 #   log <swarm> <dev> [-f]       device log (entrypoint + xcespwdog)
@@ -72,6 +74,16 @@
 #   secrets-key <swarm> [<dev>|all] [--json]
 #                                install the device's key (seed fleet.key, else the
 #                                swarm's FLEET_KEY) on running devices, state kept
+#   license-id <swarm> [--json]  the swarm's licence key (12 hex, same on every
+#                                device; XNMS-INTERFACE §6.3); --export prints the
+#                                identity for a backup, --import <file> [--force]
+#                                puts it back (new / restored host)
+#   license-codes <swarm> --set <file> | --add <code> | --remove <code> | --list [--json]
+#                                swarm-wide licence codes, on every device and on
+#                                new / reset devices; no restart
+#   license-enforce <swarm> true|false [--timeout <sec>] [--json]
+#                                set LICENSE_ENFORCE, restart the devices one at a
+#                                time (state kept); --json: §3.4 progress lines
 #   install                      install to /usr/local/sbin + systemd unit
 #                                xcesp-swarm@<swarm>.service (up/down at boot),
 #                                xcesp-swarm-delegate + sudoers for group xnms
@@ -481,6 +493,7 @@ start_node() {
     c=$(cname "$i")
     # engine_detached: conmon must not inherit our stdio or the lock fds 8/9.
     if ctr_exists "$c"; then
+        lic_place "$i" || warn "$(hname "$i"): licence identity not placed"
         engine_detached start "$c"
         return
     fi
@@ -488,6 +501,7 @@ start_node() {
     mkdir -p "$st/cfg" "$st/lib" "$st/dsk" "$st/log"
     seed_cfg "$i" "$st/cfg" || { echo "$(hname "$i"): not created" >&2; return 1; }
     set_license_enforce "$st/cfg"
+    lic_place "$i" || warn "$(hname "$i"): licence identity not placed"
     local args=(run -d --name "$c" --hostname "$(hname "$i")"
         --privileged --restart on-failure --stop-timeout 45
         --label "xcesp.swarm=$SWARM" --label "xcesp.node=$i"
@@ -764,11 +778,12 @@ reset_hard() {
     "$ENGINE" stop -t 40 "$c" >/dev/null
     as_ns find "$st/cfg" -mindepth 1 -delete
     as_ns find "$st/lib" -mindepth 1 -maxdepth 1 ! -name instance-machine-id ! -name ssh \
-        ! -name keys -exec rm -rf {} +
+        ! -name keys ! -name license -exec rm -rf {} +
     # lib defaults with their owners (xcesp): tar inside the namespace.
     image_defaults "$img" lib | as_ns tar --numeric-owner -xpf - -C "$st/lib"
     seed_cfg "$i" "$st/cfg" "$img" >/dev/null
     set_license_enforce "$st/cfg"
+    lic_place "$i" || true
     echo "$(ts) xcesp-swarm reset: state wiped and seeded$( [ -n "$SEED_DIR" ] && echo " from $SEED_DIR")" \
         | as_ns tee -a "$st/log/xcesp-swarm-reset.log" >/dev/null
     # conmon outlives us: no reset lock, no caller stdio (engine_detached).
@@ -813,14 +828,16 @@ reset_soft() {
 }
 
 cmd_reset() {
-    local dev="${1:-}" soft=0 json=0 tmo=180 seedname=""
-    [ -n "$dev" ] || die "usage: reset <swarm> <dev> [--soft] [--seed <name>] [--timeout <sec>] [--json]"
+    local dev="${1:-}" soft=0 json=0 tmo=180 seedname="" licfrom="" licclear=0
+    [ -n "$dev" ] || die "usage: reset <swarm> <dev> [--soft] [--seed <name>] [--license-from <file>|--license-clear] [--timeout <sec>] [--json]"
     shift
     while [ $# -gt 0 ]; do
         case "$1" in
             --soft) soft=1; shift ;;
             --json) json=1; shift ;;
             --seed) seedname="${2:-}"; shift 2 || die "reset: --seed needs a name" ;;
+            --license-from) licfrom="${2:-}"; shift 2 || die "reset: --license-from needs a file" ;;
+            --license-clear) licclear=1; shift ;;
             --timeout) tmo="${2:-}"; shift 2 || die "reset: --timeout needs seconds" ;;
             *) die "reset: unknown option $1" ;;
         esac
@@ -841,6 +858,17 @@ cmd_reset() {
     mkdir -p "$STATE_DIR"
     exec 9>"$STATE_DIR/.reset-$(nn "$i").lock"
     flock -w "$tmo" 9 || die "$(hname "$i"): another reset is running"
+    # 4.11.0 twin licence: the field node's key + codes, sealed by the device.
+    if [ -n "$licfrom" ]; then
+        [ "$licclear" = 0 ] || die "reset: --license-from and --license-clear together"
+        [ -f "$licfrom" ] || die "reset: $licfrom is not a file"
+        local lj; lj=$(head -c 65536 "$licfrom" | tr -d '\r\n\t ')
+        [[ "$lj" =~ ^\{\"key\":\"[0-9a-fA-F]{12}\",\"codes\":\[(\"[0-9a-fA-F]{40}\"(,\"[0-9a-fA-F]{40}\")*)?\]\}$ ]] \
+            || die "reset: $licfrom is not {\"key\":\"<12 hex>\",\"codes\":[\"<40 hex>\",...]}"
+        printf '%s\n' "$lj" | lic_put "$i" twin.in 0600 || die "reset: twin licence not written"
+    elif [ "$licclear" = 1 ]; then
+        printf 'clear\n' | lic_put "$i" twin.clear 0600 || die "reset: twin licence not cleared"
+    fi
 
     local t0 mode=hard result=up since secs
     t0=$(date +%s%N)
@@ -946,6 +974,7 @@ EOF
     chmod 0644 "$tmpf" && mv -f "$tmpf" "$f"
     echo "defined swarm $name: $f"
     load_conf "$name"
+    lic_ensure_id 2>/dev/null
     cmd_show_short
 }
 
@@ -1656,6 +1685,10 @@ UPGRADE_SWARMS=""
 # Image load/remove (XNMS-INTERFACE §3.5): image tars xNMS may load must lie
 # below this directory ("/var/lib/xnms/images").  Empty = refused.
 IMAGE_LOAD_ROOT=""
+# Licence files (XNMS-INTERFACE §6.3): files for license-id --import,
+# license-codes --set and reset --license-from must lie below this directory
+# ("/var/lib/xnms/licenses").  Empty = refused.
+LICENSE_ROOT=""
 EOF
         chmod 0644 "$ETC/delegate.conf"
     elif ! grep -q '^[[:space:]]*SCALE_SWARMS' "$ETC/delegate.conf"; then
@@ -1665,6 +1698,8 @@ EOF
         || echo "  note: $ETC/delegate.conf has no UPGRADE_SWARMS key: upgrade is not delegated (XNMS-INTERFACE §3.4)"
     grep -q '^[[:space:]]*IMAGE_LOAD_ROOT' "$ETC/delegate.conf" \
         || echo "  note: $ETC/delegate.conf has no IMAGE_LOAD_ROOT key: image load/remove are not delegated (XNMS-INTERFACE §3.5)"
+    grep -q '^[[:space:]]*LICENSE_ROOT' "$ETC/delegate.conf" \
+        || echo "  note: $ETC/delegate.conf has no LICENSE_ROOT key: license-id --import, license-codes --set and reset --license-from are refused (XNMS-INTERFACE §6.3)"
     echo "installed /usr/local/sbin/xcesp-swarm-delegate and /etc/sudoers.d/xcesp-swarm"
     echo "  delegated swarms: $(sed -n 's/^DELEGATE_SWARMS=//p' "$ETC/delegate.conf") ($ETC/delegate.conf)"
     getent group xnms >/dev/null || warn "group xnms does not exist yet (groupadd xnms; usermod -aG xnms <xnms user>)"
@@ -1744,6 +1779,224 @@ cmd_exec() {
     fi
 }
 
+# ------------------------------------------------- licensing (4.11.0, §6.3)
+# The swarm identity is 64 random hex digits, root-only in
+# $ETC/<swarm>.license-id.  A device gets H = sha256(identity:swarm) as
+# license/swarm.in in its kept state; xcespserver seals it (swarm.id) and
+# deletes the input.  Licence key = sha256("xcesp-swarm-mac:" H), first 12
+# hex digits: the same on every device.  Swarm-wide codes:
+# $ETC/<swarm>.license-codes -> license/codes on every device.
+LIC_DIR_CTR=/var/lib/xcesp/license
+lic_id_file()    { echo "$ETC/$SWARM.license-id"; }
+lic_codes_file() { echo "$ETC/$SWARM.license-codes"; }
+lic_id() {
+    local v; v=$(head -n1 "$(lic_id_file)" 2>/dev/null | tr -d '\r\n' | tr 'A-F' 'a-f')
+    [[ "$v" =~ ^[0-9a-f]{64}$ ]] && echo "$v"
+}
+# Create the identity when the swarm has none (init, up, upgrade, scale, reset).
+lic_ensure_id() {
+    [ -n "$(lic_id)" ] && return 0
+    local f tmp; f=$(lic_id_file)
+    [ ! -s "$f" ] || die "$f is damaged (not 64 hex digits): restore it (license-id --import) or remove it for a new key"
+    mkdir -p "$ETC"
+    tmp=$(mktemp "$ETC/.$SWARM.license-id.XXXXXX")
+    od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$tmp"; echo >> "$tmp"
+    chmod 0600 "$tmp" && mv -f "$tmp" "$f"
+    warn "$SWARM: new licence identity (key $(lic_key)); keep $f in the host backup"
+}
+lic_hash() { printf '%s:%s' "$(lic_id)" "$SWARM" | sha256sum | cut -c1-64; }
+lic_key()  { printf 'xcesp-swarm-mac:%s' "$(lic_hash)" | sha256sum | cut -c1-12; }
+lic_codes() { [ -f "$(lic_codes_file)" ] && grep -E '^[0-9A-F]{40}$' "$(lic_codes_file)" || true; }
+
+# Write stdin as license/<name> (mode $3) of device $1: through the running
+# container (owner xcesp), else into the state dir (the entrypoint sets the
+# owner at start).
+lic_put() {
+    local i="$1" name="$2" mode="$3" c st
+    c=$(cname "$i"); st="$STATE_DIR/$(hname "$i")"
+    if [ "$("$ENGINE" container inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ]; then
+        "$ENGINE" exec -i "$c" sh -c 'd='"$LIC_DIR_CTR"'; install -d -m 0770 -o xcesp -g xcesp "$d" &&
+            umask 077 && cat > "$d/.$1.tmp" && chown xcesp:xcesp "$d/.$1.tmp" &&
+            chmod "$2" "$d/.$1.tmp" && mv -f "$d/.$1.tmp" "$d/$1"' sh "$name" "$mode"
+    else
+        mkdir -p "$st/lib"
+        as_ns sh -c 'mkdir -p "$1" && umask 077 && cat > "$1/.$2.tmp" && chmod "$3" "$1/.$2.tmp" &&
+            mv -f "$1/.$2.tmp" "$1/$2"' sh "$st/lib/license" "$name" "$mode"
+    fi
+}
+# Bring device $1's identity and codes up to date (before it starts, and when
+# they change).  swarm.in only when the identity is new for the device.
+lic_place() {
+    local i="$1" st h mark
+    lic_ensure_id
+    st="$STATE_DIR/$(hname "$i")"; mkdir -p "$st"
+    h=$(lic_hash); mark=$(printf 'mark:%s' "$h" | sha256sum | cut -c1-16)
+    if [ "$(cat "$st/license.mark" 2>/dev/null)" != "$mark" ]; then
+        printf '%s\n' "$h" | lic_put "$i" swarm.in 0600 || return 1
+        echo "$mark" > "$st/license.mark"
+    fi
+    lic_codes | lic_put "$i" codes 0644
+}
+
+lic_refuse() { if [ "${json:-0}" = 1 ]; then printf '{"result":"refused","error":"%s"}\n' "$(printf '%s' "$*" | tr -d '"\\')"; fi; die "$*"; }
+
+cmd_license_id() {
+    local mode=show file="" force=0 json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --export) mode=export; shift ;;
+            --import) mode=import; file="${2:-}"; shift 2 || lic_refuse "license-id: --import needs a file" ;;
+            --force)  force=1; shift ;;
+            --json)   json=1; shift ;;
+            *) lic_refuse "license-id: unknown option $1" ;;
+        esac
+    done
+    case "$mode" in
+        show)
+            lic_ensure_id
+            if [ "$json" = 1 ]; then printf '{"swarm":"%s","key":"%s"}\n' "$SWARM" "$(lic_key)"; else lic_key; fi ;;
+        export)
+            lic_ensure_id
+            printf '{"swarm":"%s","license_id":"%s","key":"%s"}\n' "$SWARM" "$(lic_id)" "$(lic_key)" ;;
+        import)
+            [ -f "$file" ] || lic_refuse "license-id: $file is not a file"
+            local v
+            v=$(head -c 4096 "$file" | tr -d ' \r\n\t' | sed -n 's/.*"license_id":"\([0-9a-fA-F]\{64\}\)".*/\1/p')
+            [ -n "$v" ] || v=$(head -c 4096 "$file" | tr -d ' \r\n\t')
+            v=$(printf '%s' "$v" | tr 'A-F' 'a-f')
+            [[ "$v" =~ ^[0-9a-f]{64}$ ]] || lic_refuse "license-id: $file holds no identity (64 hex digits, or --export JSON)"
+            local old; old=$(lic_id || true)
+            if [ -n "$old" ] && [ "$old" != "$v" ] && [ "$force" = 0 ]; then
+                lic_refuse "license-id: $SWARM already has another identity (key $(lic_key)); --force replaces it"
+            fi
+            local tmp; mkdir -p "$ETC"; tmp=$(mktemp "$ETC/.$SWARM.license-id.XXXXXX")
+            printf '%s\n' "$v" > "$tmp"; chmod 0600 "$tmp"; mv -f "$tmp" "$(lic_id_file)"
+            need_engine
+            local i n=0
+            for i in $(existing_nodes); do lic_place "$i" && n=$((n + 1)); done
+            if [ "$json" = 1 ]; then
+                printf '{"swarm":"%s","key":"%s","result":"imported","devices":%d}\n' "$SWARM" "$(lic_key)" "$n"
+            else
+                echo "$SWARM: identity imported, key $(lic_key) ($n existing devices updated)"
+            fi ;;
+    esac
+}
+
+cmd_license_codes() {
+    local op="" arg="" json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --set|--add|--remove) op="${1#--}"; arg="${2:-}"; shift 2 || lic_refuse "license-codes: $1 needs a value" ;;
+            --list) op=list; shift ;;
+            --json) json=1; shift ;;
+            *) lic_refuse "license-codes: unknown option $1" ;;
+        esac
+    done
+    [ -n "$op" ] || lic_refuse "usage: license-codes <swarm> --set <file> | --add <code> | --remove <code> | --list [--json]"
+    [[ "$SWARM" =~ ^sbx- ]] && [ "$op" != list ] && lic_refuse "license-codes: sandboxes are not licensed"
+    local f new; f=$(lic_codes_file)
+    case "$op" in
+        list) ;;
+        set)
+            [ -f "$arg" ] || lic_refuse "license-codes: $arg is not a file"
+            new=$(head -c 65536 "$arg" | tr -d '\r' | sed 's/#.*//; s/[[:space:]]//g' | grep -v '^$' | tr 'a-f' 'A-F' || true)
+            while read -r l; do
+                [ -z "$l" ] || [[ "$l" =~ ^[0-9A-F]{40}$ ]] || lic_refuse "license-codes: '$l' is not a licence code (40 hex digits)"
+            done <<< "$new" ;;
+        add)
+            arg=$(printf '%s' "$arg" | tr 'a-f' 'A-F')
+            [[ "$arg" =~ ^[0-9A-F]{40}$ ]] || lic_refuse "license-codes: '$arg' is not a licence code (40 hex digits)"
+            new=$( { lic_codes; echo "$arg"; } | awk 'NF && !seen[$0]++') ;;
+        remove)
+            arg=$(printf '%s' "$arg" | tr 'a-f' 'A-F')
+            lic_codes | grep -qx "$arg" || lic_refuse "license-codes: $arg is not a code of $SWARM"
+            new=$(lic_codes | grep -vx "$arg" || true) ;;
+    esac
+    local out="" i res n=0 fail=0
+    if [ "$op" != list ]; then
+        new=$(printf '%s\n' "$new" | awk 'NF && !seen[$0]++')
+        mkdir -p "$ETC"; local tmp; tmp=$(mktemp "$ETC/.$SWARM.license-codes.XXXXXX")
+        printf '%s\n' "$new" | grep -v '^$' > "$tmp" || true
+        chmod 0644 "$tmp"; mv -f "$tmp" "$f"
+        need_engine
+        for i in $(existing_nodes); do
+            if lic_place "$i" 2>/dev/null; then res=ok; n=$((n + 1)); else res=failed; fail=1; fi
+            out+="${out:+,}{\"device\":\"$(hname "$i")\",\"result\":\"$res\"}"
+        done
+    fi
+    local codes; codes=$(lic_codes)
+    if [ "$json" = 1 ]; then
+        local cj=""; local c
+        for c in $codes; do cj+="${cj:+,}\"$c\""; done
+        printf '{"swarm":"%s","key":"%s","codes":[%s]%s}\n' "$SWARM" "$(lic_ensure_id; lic_key)" "$cj" \
+            "$( [ "$op" != list ] && printf ',"result":"%s","devices":[%s]' "$( [ "$fail" = 0 ] && echo done || echo failed)" "$out")"
+    else
+        [ "$op" = list ] || echo "$SWARM: $(printf '%s\n' "$codes" | grep -c . || true) codes, written to $n devices"
+        [ -z "$codes" ] || printf '%s\n' "$codes"
+    fi
+    [ "$fail" = 0 ]
+}
+
+cmd_license_enforce() {
+    local val="" json=0 tmo=300
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            true|false) val="$1"; shift ;;
+            --json) json=1; shift ;;
+            --timeout) tmo="${2:-}"; shift 2 || lic_refuse "license-enforce: --timeout needs seconds" ;;
+            *) lic_refuse "license-enforce: unknown option $1" ;;
+        esac
+    done
+    [ -n "$val" ] || lic_refuse "usage: license-enforce <swarm> true|false [--timeout <sec>] [--json]"
+    [[ "$tmo" =~ ^[0-9]+$ ]] && [ "$tmo" -ge 30 ] && [ "$tmo" -le 3600 ] || lic_refuse "--timeout must be 30..3600"
+    [[ "$SWARM" =~ ^sbx- ]] && lic_refuse "license-enforce: sandboxes always run with LICENSE_ENFORCE=false"
+    need_engine
+    mkdir -p "$STATE_DIR"
+    exec 8>"$STATE_DIR/.scale.lock"
+    flock -w 120 8 || lic_refuse "another scale or upgrade of $SWARM is running"
+    if grep -q '^LICENSE_ENFORCE=' "$ETC/$SWARM.conf"; then
+        sed -i "s|^LICENSE_ENFORCE=[a-z]*|LICENSE_ENFORCE=$val|" "$ETC/$SWARM.conf"
+    else
+        echo "LICENSE_ENFORCE=$val" >> "$ETC/$SWARM.conf"
+    fi
+    LICENSE_ENFORCE="$val"
+    local list=($(existing_nodes)) rows=() i res secs t0 idx=0 total failed=0 img
+    total=${#list[@]}
+    for i in "${list[@]}"; do
+        idx=$((idx + 1))
+        [ "$json" = 1 ] && printf '{"event":"start","swarm":"%s","device":"%s","index":%d,"total":%d}\n' \
+            "$SWARM" "$(hname "$i")" "$idx" "$total"
+        t0=$(date +%s%N); res=up; img=$(node_image "$i")
+        if ! set_license_enforce "$STATE_DIR/$(hname "$i")/cfg"; then res=failed
+        elif [ "$("$ENGINE" container inspect -f '{{.State.Running}}' "$(cname "$i")" 2>/dev/null)" != true ]; then
+            res=stopped        # applied at its next start
+        elif ! restart_node "$i"; then res=failed
+        elif ! wait_up "$i" "$img" "$tmo"; then res=timeout
+        fi
+        secs=$(awk -v a="$t0" -v b="$(date +%s%N)" 'BEGIN { printf "%.1f", (b - a) / 1e9 }')
+        rows+=("$i|$res|$secs")
+        case "$res" in up|stopped) ;; *) failed=$((failed + 1)) ;; esac
+        if [ "$json" = 1 ]; then
+            printf '{"event":"device","swarm":"%s","device":"%s","result":"%s","seconds":%s,"index":%d,"total":%d}\n' \
+                "$SWARM" "$(hname "$i")" "$res" "$secs" "$idx" "$total"
+        else
+            echo "[$idx/$total] $(hname "$i"): $res after ${secs} s"
+        fi
+    done
+    local result=done out="" r; [ "$failed" = 0 ] || result=failed
+    if [ "$json" = 1 ]; then
+        for r in "${rows[@]}"; do
+            IFS='|' read -r i res secs <<< "$r"
+            out+="${out:+,}{\"device\":\"$(hname "$i")\",\"result\":\"$res\",\"seconds\":$secs}"
+        done
+        printf '{"event":"result","swarm":"%s","license_enforce":%s,"result":"%s","devices":[%s]}\n' \
+            "$SWARM" "$val" "$result" "$out"
+    else
+        echo "LICENSE_ENFORCE=$val on $SWARM: $result"
+    fi
+    [ "$failed" = 0 ]
+}
+
 # --------------------------------------------------------------------- main
 cmd="${1:-help}"; shift || true
 case "$cmd" in
@@ -1775,6 +2028,9 @@ case "$cmd" in
     reset)     load_conf "${1:-}"; shift; cmd_reset "$@" ;;
     recreate)  load_conf "${1:-}"; shift; cmd_recreate "$@" ;;
     upgrade)   load_conf "${1:-}"; shift; cmd_upgrade "$@" ;;
+    license-id)      load_conf "${1:-}"; shift; cmd_license_id "$@" ;;
+    license-codes)   load_conf "${1:-}"; shift; cmd_license_codes "$@" ;;
+    license-enforce) load_conf "${1:-}"; shift; cmd_license_enforce "$@" ;;
     help|-h|--help) sed -n '2,/^set -euo/p' "$SELF" | sed '$d; s/^# \{0,1\}//' ;;
     *) die "unknown command '$cmd' (xcesp-swarm help)" ;;
 esac

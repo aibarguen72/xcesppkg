@@ -1,5 +1,30 @@
 # Changelog - xcesppkg
 
+## 1.2.1-dev4
+
+- Bundles xcespserver 1.2.1-dev3, xcespcli 1.2.1-dev1, xcespproc 1.1.1,
+  xcespwdog 1.1.1. Released with the x86_64 container image tar for swarms
+  (`xcesp-1.2.1-dev4-x86_64.tar`, image `xcesp:1.2.1-dev4`).
+- Licensing swarms and twins (swarm/XNMS-INTERFACE.md 4.11.0 §6.3):
+  xcesp-swarm keeps a per-swarm identity `<etc>/<swarm>.license-id` (created
+  by init, or by the first up/upgrade/scale/reset/license-id) and places its
+  hash in every device's licence store (`lib/license/`, kept by reset, scale,
+  recreate, upgrade). New commands `license-id <swarm> [--export | --import
+  <file> [--force]] [--json]`, `license-codes <swarm> --set <file> | --add |
+  --remove | --list [--json]` (swarm-wide codes, `<etc>/<swarm>.license-codes`,
+  written to every device and to new / reset devices, no restart) and
+  `license-enforce <swarm> true|false [--timeout] [--json]` (devices restarted
+  one at a time, §3.4 progress lines). `reset --license-from <file>` /
+  `--license-clear` hands a twin its field node's licence.
+- xcesp-swarm-delegate: `license-id`, `license-codes`, `license-enforce` for
+  DELEGATE_SWARMS (never sandboxes) and `reset --license-from/--license-clear`;
+  files below the new delegate.conf key `LICENSE_ROOT`, copied root-owned
+  (`<etc>/license-stage`, at most 64 KiB) before use. `sandbox destroy` also
+  removes the sandbox's licence files.
+- container/entrypoint.sh: creates `/var/lib/xcesp/license` owned by xcesp.
+- swarm/XNMS-INTERFACE.md 4.11.0: §6.3 rewritten, §2.2 `server/license/*`
+  keys, §3.1 delegate rows, reset/scale notes, delivery item 16, §9 decision.
+
 ## 1.2.1-dev3
 
 - Bundles xcespserver 1.2.1-dev2, xcespcli 1.2.1-dev1, xcespproc 1.1.1,

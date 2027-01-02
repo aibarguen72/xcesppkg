@@ -1,4 +1,4 @@
-# XCESP ↔ xNMS interface agreement (version 4.10.0, 2026-12-31)
+# XCESP ↔ xNMS interface agreement (version 4.11.0, 2027-01-02)
 
 Answers to the xNMS requests of 2026-11-25, and the contract both projects
 build against. XCESP owns this file (`xcesppkg/swarm/` on branch `next`).
@@ -146,6 +146,16 @@ swarms that name the same file share the key. Precedence: device seed
 key. New command `secrets-key <swarm> [<dev>|all] [--json]` installs it on
 running devices, state kept; also delegated. Sandboxes get the key of
 `SANDBOX_FLEET_KEY` in `delegate.conf` (§3.2, §6.5).
+
+**Changes in version 4.11.0** (xNMS licensing request of 2027-01-02, §6.3 agreed by
+xNMS with four changes, all owner-approved 2027-01-02; ships in xcesppkg 1.2.1-dev4 and
+its images, the node side also in xcesppkg 1.1.4): licensing swarms and twins (§6.3).
+Licence key `swarm-mac`, the same on every device of a swarm, from a per-swarm identity
+that xNMS can export and import for its backup (`license-id`). Swarm-wide codes
+(`license-codes`). `license-enforce <swarm> true|false` with §3.4 progress lines. Twins
+enforce their field node's own licence (`reset --license-from`, `license-auth twin`).
+New stable status keys `server/license/auth`, `key`, `enforced`, `expiry`,
+`codes/valid`, `codes/invalid` (§2.2). New `delegate.conf` key `LICENSE_ROOT` (§3.1).
 
 **Changes in version 4.10.0** (xNMS phase 17 rest and wish list K2/K3,
 owner-approved 2026-12-31; ships in xcesppkg 1.2.1-dev2): the readiness test copy,
@@ -590,6 +600,13 @@ without a running web interface, read `server/sw/main/release` and
 | `server/os-patch/state` | result of the last `os-patch-install`: `running` \| `ok` \| `failed`; empty when none ran |
 | `server/os-patch/staged` | level staged by `copy os-patch ... staged` and not installed yet; empty when none |
 | `server/os-patch/reboot-required` | `true` after an installed level changed the kernel, libc, systemd, D-Bus or OpenSSL and the host has not rebooted since; else `false` |
+| `server/license/auth` | the licence method in use: `system-mac` \| `mac-device` \| `swarm-mac` \| `twin`; empty when none (4.11.0, §6.3; *xcespserver 1.2.1-dev4 and 1.1.4*) |
+| `server/license/key` | the 12-hex-digit licence key in use, lower case; empty when none (4.11.0) |
+| `server/license/enforced` | `true` \| `false`: `[SERVER] LICENSE_ENFORCE` of this node (4.11.0) |
+| `server/license/expiry` | the earliest expiry among the valid time-limited codes, `YYYY-MM-DD` (the last day of the code's expiry week); empty when every valid code is permanent or there is none (4.11.0) |
+| `server/license/codes/valid`, `server/license/codes/invalid` | how many of the node's codes (config, swarm-wide, twin) are valid / refused for its key; a code listed twice counts once (4.11.0) |
+| `server/license/feature/<name>` | `true` \| `false` per licensed feature, `dynamic-routing`, `tdm-pw` (*exists*; stable from 4.11.0) |
+| `server/license/object/<type>/count` | licensed object count per type, `routing`, `tdm-pw`; present for the types of the valid codes (*exists*; stable from 4.11.0) |
 
 `server/sw/main/version` (the full line, e.g. `XCESPKG 1.1.1-dev1
 (debian 13 x86_64)`) is not stable: use `server/sw/main/release`. The
@@ -963,10 +980,11 @@ seconds; that wait is **not** part of `seconds` and is bounded on its own,
 so one call takes at most twice `--timeout`.
 
 The reset **keeps** the container, the identity (hostname, mgmt IP, MACs),
-the SSH host keys (`lib/ssh/`), `instance-machine-id` (the licence identity),
-the secrets key (`lib/keys/`, 4.2; the device's key file of §6.5 replaces it, 4.3)
-and `dsk/`, `log/`. Licence codes are configuration: they come from the
-seed like everything else. Resets of one device are serialised (a lock per
+the SSH host keys (`lib/ssh/`), `instance-machine-id`,
+the secrets key (`lib/keys/`, 4.2; the device's key file of §6.5 replaces it, 4.3),
+the licence store (`lib/license/`: swarm identity, swarm-wide codes, twin licence;
+4.11.0, §6.3) and `dsk/`, `log/`. Licence codes in the config come from the seed like
+everything else; swarm-wide codes and the twin licence stay (§6.3). Resets of one device are serialised (a lock per
 device).
 
 **`--soft`** (delivery step 7): the device keeps running. The seed's
@@ -1052,6 +1070,7 @@ is **not** delegated. Instead, `xcesp-swarm install` ships:
 | `restart <swarm> <dev>` | `log` (may show secrets), `recreate` |
 | `secrets-key <swarm> [<dev>\|all] [--json]` (4.3, §6.5) | |
 | `scale <swarm> +<k>\|-<k> [--expect <nodes>] [--timeout <sec>] [--json]`, only on the swarms in `SCALE_SWARMS` (4.4, §3.3) | `scale` to an absolute count |
+| `license-id`, `license-codes`, `license-enforce` (4.11.0, §6.3), only on the swarms in `DELEGATE_SWARMS`, never sandboxes; `reset ... --license-from <file> \| --license-clear`. Files below `LICENSE_ROOT` | |
 
 xNMS reaches every twin over SSH like a managed node, so nothing that runs
 inside a device is delegated.
@@ -1247,9 +1266,8 @@ until `recreate` (operator, §4); `up` warns about it.
 
 **Notes.**
 
-* A new device gets a new instance identity. On a swarm with
-  `LICENSE_ENFORCE=true`, licence codes bound to an earlier device's
-  identity do not apply to it.
+* A new device gets a new instance identity, but the same licence key as every
+  device of its swarm, and the swarm-wide codes (4.11.0, §6.3).
 * The operator's `xcesp-swarm scale <swarm> <N>` keeps its behaviour
   (absolute count, state of removed devices kept). The relative form and
   the options `--expect`, `--max`, `--min-free`, `--fresh`, `--purge`,
@@ -1480,9 +1498,8 @@ down) in `show status`. For xNMS:
 * **`device <linux-dev>` bindings** need no ports file on a twin: a
   binding to a Linux device that does not exist is accepted, the object
   deploys and reports down. The one config item that reads a Linux device
-  is `server … / license-auth mac-device <dev>`: with licence enforcement
-  on, the licence check uses that device's MAC. Twins run with
-  `LICENSE_ENFORCE=false` (§6.3), where it does not matter (2.5.1).
+  is `server … / license-auth mac-device <dev>`. In a container it is ignored:
+  swarm devices use `swarm-mac` or `twin` (4.11.0, §6.3).
 * Transforms are still needed for the **mgmt** part, not for hardware
   ports. See §6.2.
 
@@ -1657,21 +1674,112 @@ Agreed flow:
 the mgmt interface and the aaa user, nothing the backup redefines. After
 step 1, merging the transformed backup then gives the same result.
 
-### 6.3 Licensing on twins
+### 6.3 Licensing swarms and twins (4.11.0, *xcesppkg 1.2.1-dev4 and its images; node side also xcesppkg 1.1.4*)
 
-Agreed: xNMS labels a twin's "accepted" result as "licence not checked".
+Agreed by xNMS and owner-approved 2027-01-02 (replaces "licensing on twins", 2.x-4.10).
+Sandboxes (`sbx-*`) stay unlimited: they always run with `LICENSE_ENFORCE=false`, and
+xNMS labels their results "licence not checked". Devices on images older than
+1.2.1-dev4 (1.1.4 for the node side) ignore everything below: no key, as before.
 
-**Licensing.** For the xNMS test system, swarms run with
-`LICENSE_ENFORCE=false` for now. xcesp-swarm writes it into each device's
-`xcespserver.ini` at seed time (*planned*, swarm option `LICENSE_ENFORCE`,
-default `false`).
+**Licence key of a node.** A licence code is bound to a 12-hex-digit key. The node shows
+which key it uses and how it got it (`server/license/auth`, `server/license/key`, §2.2):
 
-* With enforcement off, a device advertises unlimited capabilities, so a
-  twin can accept a config that a licensed field node would reject. xNMS
-  must not treat "the twin accepted it" as "licensing allows it".
-* Fixed MACs and a persistent `instance-machine-id` are kept anyway, so
-  real per-device licences remain possible later. The final licensing model
-  for swarms is still open (owner).
+| `license-auth` (server 1) | Key | Where |
+|---|---|---|
+| `system-mac` | derived from the host's machine id | ISO and tarball nodes |
+| `mac-device <if>` | the MAC of interface `<if>` | ISO and tarball nodes (ignored in containers) |
+| `swarm-mac` | derived from the swarm identity (below); the same on every device of the swarm | swarm devices only |
+| `twin` | the key of the field node the twin mirrors, set at reset (below) | swarm devices only |
+
+On a swarm device a config without `license-auth` uses `swarm-mac`, or `twin` once a
+twin licence was handed over. A commit with `license-auth swarm-mac` or `twin` on a node
+that is not a swarm device is refused (`ERROR: license-auth swarm-mac: this node is not a
+swarm device (valid here: system-mac, mac-device <interface>)`, §2.1).
+
+**Swarm identity.** `xcesp-swarm init` creates one random identity per swarm and keeps it
+root-only on the host as `/etc/xcesp-swarm/<swarm>.license-id` (0600). A swarm defined
+before 1.2.1-dev4 gets it at its next `up`, `upgrade`, `scale`, `reset` or `license-id`.
+Every device receives a value derived from it, which its xcespserver stores encrypted in
+the device's kept state (`lib/license/`), bound to the swarm: it is not a plain file to
+copy into another container or swarm. It survives `scale`, `recreate`, `upgrade` and
+`reset` (both forms). All devices of a swarm show the same key, so one set of codes
+licenses the whole swarm.
+
+* `license-id <swarm> [--json]` (delegated, read only) prints the key (JSON
+  `{"swarm":"..","key":"<12 hex>"}`), also before any device runs, for ordering codes.
+* **Backup by xNMS:** `license-id <swarm> --export [--json]` (delegated) prints
+  `{"swarm":"..","license_id":"<64 hex>","key":"<12 hex>"}`. xNMS keeps it encrypted in
+  its secret store and its server backup: whoever holds it can make the same key.
+* **Restore:** `license-id <swarm> --import <file> [--force] [--json]` (delegated,
+  `<file>` below `LICENSE_ROOT`: the `--export` JSON, or the 64 hex digits) for a swarm
+  set up again on a new or restored host. Refused (exit 1) when the swarm already has a
+  different identity, unless `--force`. Existing devices get it at once (running devices
+  within 5 s, stopped devices at their next start); JSON
+  `{"swarm":"..","key":"..","result":"imported","devices":<n>}`.
+* **Moving a swarm** to another host: `<swarm>.conf`, `<swarm>.license-id`,
+  `<swarm>.license-codes` and the state directories move together.
+* If `<swarm>.license-id` is lost and was not exported, the next command above creates a
+  new identity: the key changes and new codes are needed.
+
+**Swarm-wide codes.** The swarm tool keeps the codes per swarm, like the secrets key, in
+`/etc/xcesp-swarm/<swarm>.license-codes`:
+
+    xcesp-swarm license-codes <swarm> --set <file> | --add <code> | --remove <code> | --list [--json]
+
+Delegated for `DELEGATE_SWARMS`, refused for sandboxes (`--list` excepted); `<file>` below
+`LICENSE_ROOT`, one code per line (blank lines and `#` comments ignored; any other line
+that is not 40 hex digits refuses the whole file). The tool writes them into every
+existing device and into every device added by `scale` or reset, and they survive
+`scale`, `recreate`, `upgrade` and `reset`. They live in the licence store, **not in the
+device config**: no commit and no restart, a running device applies them within 5 s
+(status keys, §2.2). Codes in a device's own config keep working; a code in both places
+counts once. JSON: `{"swarm":"..","key":"..","codes":["<40 hex>",..]}`, and after a
+change also `"result":"done"|"failed","devices":[{"device":"..","result":"ok"|"failed"},..]`.
+`--list` with the status keys is xNMS's licence view.
+
+**Enforcement.** `LICENSE_ENFORCE` stays a per-swarm setting (swarm definition, default
+`false`):
+
+    xcesp-swarm license-enforce <swarm> true|false [--timeout <sec>] [--json]
+
+Delegated for `DELEGATE_SWARMS`, refused for sandboxes, one at a time with `scale` and
+`upgrade` (same lock). It sets `LICENSE_ENFORCE` in the swarm definition and in every
+device, and restarts the running devices one at a time (state kept); a stopped device
+takes it at its next start. With `--json` it prints the §3.4 progress lines:
+`{"event":"start","swarm":"..","device":"..","index":i,"total":n}` before and
+`{"event":"device","swarm":"..","device":"..","result":"up"|"stopped"|"timeout"|"failed","seconds":s,"index":i,"total":n}`
+after each device, then
+`{"event":"result","swarm":"..","license_enforce":true|false,"result":"done"|"failed","devices":[..]}`.
+xNMS leaves a device alone (no backups, probes or jobs) between its `start` and `device`
+lines. With `true`, a device without a valid code for its key runs unlicensed (licensed
+features off, licensed counts 0, so commits over the limits are refused): install the
+codes first, then turn enforcement on. Exit status 0 when every device ends `up` or
+`stopped`.
+
+**Twins: the field node's licence.** A twin enforces exactly the licence of the field node
+it mirrors:
+
+1. xNMS reads the field node's key, `server/license/key` (§2.2; on nodes without the key,
+   for people: `show server`), and its `license-code` lines from the field node's config
+   backup.
+2. At reset, xNMS hands them over through the delegate:
+   `reset <twin-swarm> <dev> --license-from <file> [--soft] [--seed <name>] [--json]`,
+   `<file>` below `LICENSE_ROOT`, JSON `{"key":"<12 hex>","codes":["<40 hex>",...]}`.
+   The twin stores them encrypted like the swarm identity and uses `license-auth twin`.
+   They stay until a reset with `--license-from` (replaces them) or `--license-clear`
+   (the device goes back to `swarm-mac`).
+3. The twin decodes the codes against the field node's key: a code of another key, or an
+   edited one, is refused (`server/license/codes/invalid`), the same check as on the field
+   node. With its swarm's `LICENSE_ENFORCE=true`, a twin run refuses what the field node
+   would refuse, and xNMS drops "licence not checked" for it.
+
+**Status keys**: §2.2, `server/license/*`. `show server` shows the method and the key for
+people (`Authentication : swarm-mac  (key: ..)`); xNMS reads the keys.
+
+**Host side.** `delegate.conf` key `LICENSE_ROOT` (§3.1): the directory below which the
+files of `license-id --import`, `license-codes --set` and `reset --license-from` must lie
+(regular files, at most 64 KiB, copied root-owned before use); empty = those refused.
+`install` writes the key, empty, into a new `delegate.conf` and notes when an existing one lacks it.
 
 ### 6.4 Limits per host
 
@@ -1885,6 +1993,14 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
     image (xcesp-swarm on the host; `xcesp-swarm install` for the delegate); the labels
     come with images built from 1.2.1-dev2.*
 
+16. **Licensing swarms and twins (4.11.0)**: `swarm-mac` and `twin` licence keys,
+    `license-id` (`--export`, `--import`), `license-codes`, `license-enforce` with
+    progress lines, `reset --license-from` / `--license-clear`, `LICENSE_ROOT`, the
+    `server/license/*` status keys (§6.3, §2.2, §3.1). *Ships in xcesppkg 1.2.1-dev4:
+    the swarm part needs xcesp-swarm on the host (`xcesp-swarm install` for the
+    delegate) AND devices on an image from 1.2.1-dev4 (1.1.4 for the node side).
+    Devices on older images ignore the licence store: no key, as before.*
+
 ## 9. Decisions
 
 * **Decided (XCESP owner, 2026-11-25):** no 1.0.x twins, no `twin-cli`, no
@@ -1897,7 +2013,8 @@ have for the demo (phase 1 backups work with the banner workaround). Steps
 
 Still open:
 
-* **XCESP owner:** the final licensing model for swarms.
+* ~~**XCESP owner:** the final licensing model for swarms.~~ Decided 2027-01-02:
+  §6.3 (4.11.0).
 * **xNMS:** the replica transform of §6.2 (which mgmt and aaa nodes it
   replaces), using the list of point 4 below.
 
